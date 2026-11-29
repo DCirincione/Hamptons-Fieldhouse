@@ -99,6 +99,22 @@ the server environment. For Gmail, use a Google App Password for `SMTP_PASSWORD`
 not the account's regular password. Without SMTP credentials, messages continue to
 be stored in Supabase and no email alert is sent.
 
+## Admin email list
+
+Apply `scripts/sql/admin_mailing_list.sql` in Supabase. The Email List tab in
+Staff Bookings reads past and new bookings and program registrations, deduplicates
+email addresses, and excludes contact-form submissions. Owners can compose one
+email and send it to selected addresses or everyone eligible.
+Use this list for registration-related messages recipients agreed to receive.
+
+Mailing reuses the same SMTP account as contact notifications. To enable sending,
+add a stable random `MAILING_SIGNING_KEY` to the server environment and use the
+site's public HTTPS `SITE_URL`. Keep the signing key private and stable so older
+unsubscribe links continue to work. All sends share the account's Gmail quota.
+If interrupted, use **Resume send** in the same browser tab. The progress count
+shows how many messages SMTP accepted, rejected, or left unconfirmed. A resumed
+send continues with unattempted recipients and leaves unconfirmed attempts for review.
+
 ### Shared content cards
 
 Wrap major content groups on all new pages with `class="card"` (or `panel`).

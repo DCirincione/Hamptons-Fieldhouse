@@ -16,6 +16,7 @@ from app.routes.bookings import router as bookings_router
 from app.routes.square import router as square_router
 from app.routes.gallery import load_gallery_photos, router as gallery_router
 from app.routes.merch import router as merch_router
+from app.routes.mailing import router as mailing_router
 from app.routes.rentals import get_rental_catalog
 
 settings = get_settings()
@@ -35,6 +36,7 @@ app.include_router(bookings_router, prefix="/api")
 app.include_router(square_router, prefix="/api")
 app.include_router(gallery_router, prefix="/api")
 app.include_router(merch_router, prefix="/api")
+app.include_router(mailing_router, prefix="/api")
 web_directory = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=web_directory / "assets"), name="assets")
 templates = Jinja2Templates(directory=web_directory / "templates")

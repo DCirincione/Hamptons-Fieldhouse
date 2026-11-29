@@ -8,15 +8,18 @@
     $('staff-schedule').hidden = section !== 'availability';
     $('staff-offerings').hidden = section !== 'offerings';
     $('staff-contacts').hidden = section !== 'contacts';
+    $('staff-mailing').hidden = section !== 'mailing';
     $('staff-gallery').hidden = section !== 'gallery';
     $('availability-tab').setAttribute('aria-pressed', String(section === 'availability'));
     $('offerings-tab').setAttribute('aria-pressed', String(section === 'offerings'));
     $('contacts-tab').setAttribute('aria-pressed', String(section === 'contacts'));
+    $('mailing-tab').setAttribute('aria-pressed', String(section === 'mailing'));
     $('gallery-tab').setAttribute('aria-pressed', String(section === 'gallery'));
   }
   $('availability-tab').addEventListener('click', () => showSection('availability'));
   $('offerings-tab').addEventListener('click', () => { showSection('offerings'); window.dispatchEvent(new Event('fieldhouse:offerings-open')); });
   $('contacts-tab').addEventListener('click', () => { showSection('contacts'); window.dispatchEvent(new Event('fieldhouse:contacts-open')); });
+  $('mailing-tab').addEventListener('click', () => { showSection('mailing'); window.dispatchEvent(new Event('fieldhouse:mailing-open')); });
   $('gallery-tab').addEventListener('click', () => { showSection('gallery'); window.dispatchEvent(new Event('fieldhouse:gallery-open')); });
   const money = n => new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(n / 100);
   const date = value => new Date(value).toLocaleString('en-US', {timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short'});
@@ -282,6 +285,7 @@
   $('staff-refresh').addEventListener('click', () => {
     load();
     if (activeSection === 'contacts') window.dispatchEvent(new Event('fieldhouse:contacts-open'));
+    if (activeSection === 'mailing') window.dispatchEvent(new Event('fieldhouse:mailing-open'));
     if (activeSection === 'offerings') window.dispatchEvent(new Event('fieldhouse:offerings-refresh'));
   });
   $('staff-logout').addEventListener('click', async () => {

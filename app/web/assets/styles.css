@@ -681,6 +681,52 @@ body.booking-modal-open { overflow: hidden; }
 .clinic-registration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
 .clinic-registration-actions p { color: #9a2433; }
 .clinic-registration-actions p:empty { position: absolute; }
+#staff-mailing { margin-top: 25px; }
+#staff-mailing > h2 { margin: 0 0 14px; font-size: clamp(24px, 2.5vw, 30px); }
+.staff-mailing-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; }
+.staff-mailing-layout .mailing-panel { min-width: 0; margin: 0; padding: clamp(16px, 2.2vw, 26px); border-radius: 16px; }
+.mailing-directory { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 14px; }
+.mailing-panel-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.mailing-panel-heading h3 { margin: 0; font-size: 1.375rem; }
+.staff-mailing-layout :is(#mailing-contacts-status, .mailing-compose-note, #mailing-selection, .mailing-send-status) {
+  margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.45;
+}
+.mailing-field { display: grid; gap: 6px; min-width: 0; }
+.booking-staff .mailing-field label { margin: 0; }
+.booking-staff .mailing-field :is(input, textarea) {
+  display: block; width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; margin: 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--white); font: inherit;
+}
+.mailing-field textarea { resize: vertical; }
+.mailing-recipients { align-self: start; max-height: 24rem; border: 1px solid var(--line); border-radius: 10px; overflow-y: auto; }
+.mailing-recipients:empty { display: none; }
+.booking-staff .mailing-recipient, .booking-staff .mailing-audience label {
+  display: grid; grid-template-columns: 1.125rem minmax(0, 1fr); align-items: center; gap: 10px;
+  min-width: 0; min-height: 44px; margin: 0; cursor: pointer;
+}
+.booking-staff .staff-mailing-layout input:is([type="checkbox"], [type="radio"]) {
+  width: 1.125rem; height: 1.125rem; padding: 0; margin: 0; accent-color: var(--navy);
+}
+.mailing-recipient { padding: 10px 12px; }
+.mailing-recipient + .mailing-recipient { border-top: 1px solid var(--line); }
+.mailing-recipient-details { display: grid; gap: 2px; overflow-wrap: anywhere; line-height: 1.35; }
+.mailing-recipient-email, .mailing-recipient-opt-out { color: var(--muted); font-size: .875rem; font-weight: 400; }
+.mailing-recipient:has(input:disabled) { cursor: default; }
+.mailing-composer { display: flex; flex-direction: column; gap: 12px; }
+.mailing-draft { display: grid; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.mailing-audience { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mailing-audience label { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.mailing-audience label:has(input:checked) { border-color: var(--navy); color: var(--navy); }
+.mailing-audience label:has(input:checked), .mailing-recipient:has(input:checked),
+.mailing-recipient:hover:has(input:enabled) { background: var(--surface); }
+.mailing-send-bar, .mailing-send-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.mailing-send-bar { border-top: 1px solid var(--line); padding-top: 12px; margin-top: auto; }
+.mailing-send-status:empty { position: absolute; }
+@media (max-width: 720px) {
+  .staff-mailing-layout { grid-template-columns: minmax(0, 1fr); }
+  .mailing-recipients { max-height: 18rem; }
+}
+@media (max-width: 380px) { .mailing-audience { grid-template-columns: minmax(0, 1fr); } }
 .offering-extra-list { display: grid; gap: 8px; }
 .offering-extra-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, .35fr) auto auto; align-items: end; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .offering-extra-form label { display: grid; gap: 6px; margin: 0; font-size: 13px; font-weight: 650; }

@@ -2,11 +2,22 @@
 import logging
 import smtplib
 import ssl
+from contextlib import contextmanager
 from email.message import EmailMessage
 
 from app.config import Settings
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def smtp_connection(settings: Settings):
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as server:
+        server.ehlo()
+        server.starttls(context=ssl.create_default_context())
+        server.ehlo()
+        server.login(settings.smtp_username, settings.smtp_password.get_secret_value())
+        yield server
 
 
 def send_contact_notification(settings: Settings, *, first_name: str, last_name: str,
@@ -29,11 +40,7 @@ def send_contact_notification(settings: Settings, *, first_name: str, last_name:
         f"Message:\n{message}\n"
     )
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as server:
-            server.ehlo()
-            server.starttls(context=ssl.create_default_context())
-            server.ehlo()
-            server.login(settings.smtp_username, password)
+        with smtp_connection(settings) as server:
             server.send_message(email)
         return True
     except (OSError, smtplib.SMTPException):

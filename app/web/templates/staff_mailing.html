@@ -1,0 +1,44 @@
+<section id="staff-mailing" hidden aria-labelledby="staff-mailing-title">
+  <h2 id="staff-mailing-title">Email List</h2>
+  <div class="staff-mailing-layout">
+    <section class="card mailing-panel mailing-directory" aria-labelledby="mailing-recipients-title">
+      <header class="mailing-panel-heading">
+        <h3 id="mailing-recipients-title">Signup recipients</h3>
+        <p id="mailing-contacts-status" role="status"></p>
+      </header>
+      <div class="mailing-field">
+        <label for="mailing-search">Find a name or email</label>
+        <input id="mailing-search" type="search" autocomplete="off">
+      </div>
+      <div id="mailing-recipients" class="mailing-recipients"></div>
+    </section>
+    <form id="mailing-form" class="card mailing-panel mailing-composer" aria-labelledby="mailing-compose-title">
+      <header class="mailing-panel-heading">
+        <h3 id="mailing-compose-title">Compose email</h3>
+      </header>
+      <p class="mailing-compose-note">Send registration updates to recipients who agreed to receive them.</p>
+      <fieldset id="mailing-draft" class="mailing-draft" aria-label="Email draft">
+        <div class="mailing-audience" role="group" aria-label="Send to">
+          <label><input type="radio" name="mailing-audience" value="selected" checked><span>Selected recipients</span></label>
+          <label><input type="radio" name="mailing-audience" value="all"><span>All eligible recipients</span></label>
+        </div>
+        <div class="mailing-field">
+          <label for="mailing-subject">Subject</label>
+          <input id="mailing-subject" type="text" maxlength="160" required>
+        </div>
+        <div class="mailing-field">
+          <label for="mailing-message">Message</label>
+          <textarea id="mailing-message" rows="7" maxlength="20000" required></textarea>
+        </div>
+      </fieldset>
+      <div class="mailing-send-bar">
+        <div class="mailing-send-actions">
+          <button id="mailing-send" class="button" type="submit" disabled>Review and send</button>
+          <button id="mailing-close-send" class="staff-utility" type="button" hidden>Close send</button>
+        </div>
+        <p id="mailing-selection" role="status"></p>
+      </div>
+      <p id="mailing-status" class="mailing-send-status" role="status" aria-live="polite"></p>
+    </form>
+  </div>
+</section>

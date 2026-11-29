@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     email_notification_to: str = "hamptonsfieldhouse@gmail.com"
     turnstile_site_key: str = ""
     turnstile_secret_key: SecretStr = SecretStr("")
+    mailing_signing_key: SecretStr = SecretStr("")
     site_url: str = "http://localhost:8000"
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
 
