@@ -1,4 +1,5 @@
 """Availability and reservations. PostgreSQL owns prices and conflict checks."""
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
@@ -13,6 +14,7 @@ from storage3.exceptions import StorageApiError
 
 from app.config import Settings, get_settings
 from app.auth import require_staff, verified_customer
+from app.clinic_roster import clinic_roster_pdf
 from app.routes.contact import ContactMessage
 from app.routes.gallery import BUCKET as IMAGE_BUCKET, decode_image
 
@@ -75,6 +77,12 @@ class ProgramPriceOption(BaseModel):
     price_cents: int = Field(gt=0, le=10_000_000, strict=True)
 
 
+class ClinicRegistrationField(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    id: UUID
+    label: str = Field(min_length=1, max_length=80)
+
+
 class ProgramData(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     flyer_url: str = Field(default="", max_length=500)
@@ -83,8 +91,16 @@ class ProgramData(BaseModel):
     sessions: list[str] = Field(default_factory=list, max_length=12)
     activities: list[str] = Field(default_factory=list, max_length=20)
     price_options: list[ProgramPriceOption] = Field(default_factory=list, max_length=8)
+    registration_fields: list[ClinicRegistrationField] = Field(default_factory=list, max_length=10)
     notes: list[str] = Field(default_factory=list, max_length=16)
     square_checkout_enabled: bool | None = None
+
+    @field_validator("registration_fields")
+    @classmethod
+    def distinct_registration_fields(cls, fields: list[ClinicRegistrationField]) -> list[ClinicRegistrationField]:
+        if len({field.id for field in fields}) != len(fields) or len({field.label.casefold() for field in fields}) != len(fields):
+            raise ValueError("Each registration field must have a unique name and ID.")
+        return fields
 
     @field_validator("sessions", "activities", "notes")
     @classmethod
@@ -274,13 +290,15 @@ def update_staff_offering(slug: Service, data: OfferingUpdate, db: Client = Depe
             raise HTTPException(404, "That service could not be found.")
         offering_id = rows[0]["id"]
         category = rows[0]["category"]
+        if category != "clinic" and data.program_data.registration_fields:
+            raise HTTPException(422, "Custom registration fields can only be added to clinics.")
         if category == "field_rental" and not data.resources:
             raise HTTPException(422, "Choose at least one booking space for a field rental.")
         if category == "field_rental" and data.price_cents is None:
             raise HTTPException(422, "Enter a price for a field rental.")
         if category == "birthday" and (data.price_cents is None or data.capacity is None or data.duration_minutes <= 60):
             raise HTTPException(422, "Birthday packages need a price, included capacity, and a duration longer than 60 minutes.")
-        values = data.model_dump(exclude={"own_food_discount_cents", "resources"})
+        values = data.model_dump(mode="json", exclude={"own_food_discount_cents", "resources"})
         db.table("offerings").update(values).eq("id", offering_id).execute()
         if category not in ("camp", "clinic", "event"):
             db.table("booking_rules").update({
@@ -324,6 +342,8 @@ def reorder_staff_offerings(data: OfferingReorder, db: Client = Depends(get_book
 
 @router.post("/staff/offerings", dependencies=[Depends(require_staff)], status_code=201)
 def create_staff_offering(data: OfferingCreate, db: Client = Depends(get_booking_db)):
+    if data.category != "clinic" and data.program_data.registration_fields:
+        raise HTTPException(422, "Custom registration fields can only be added to clinics.")
     if data.category in ("field_rental", "birthday") and data.price_cents is None:
         raise HTTPException(422, "Enter a price for this bookable service.")
     if data.category == "field_rental" and not data.resources:
@@ -335,7 +355,7 @@ def create_staff_offering(data: OfferingCreate, db: Client = Depends(get_booking
             "slug": data.slug, "category": data.category, "name": data.name,
             "description": data.description, "details": data.details,
             "program_data": {
-                **data.program_data.model_dump(exclude_none=True),
+                **data.program_data.model_dump(mode="json", exclude_none=True),
                 "square_checkout_enabled": data.program_data.square_checkout_enabled if data.program_data.square_checkout_enabled is not None else data.category in ("camp", "clinic"),
             },
             "price_cents": data.price_cents if data.category in ("field_rental", "birthday") else None,
@@ -401,23 +421,95 @@ def upload_program_flyer(slug: Service, data: FlyerUpload, db: Client = Depends(
         raise HTTPException(503, "Could not upload the flyer. Check the image storage setup and try again.") from None
 
 
-@router.get("/staff/camp-registrations", dependencies=[Depends(require_staff)])
-def staff_camp_registrations(db: Client = Depends(get_booking_db)):
+def camp_registration_rows(query):
     try:
         registrations = []
         offset = 0
+        query = query.order("created_at", desc=True).order("id", desc=True)
         while True:
-            page = db.table("camp_registrations").select(
-                "id,created_at,session_label,price_label,amount_cents,guardian_name,guardian_email,guardian_phone,participant_name,participant_grade,status,offerings(slug,name,category,capacity)"
-            ).order("created_at", desc=True).range(offset, offset + 499).execute().data
+            page = query.range(offset, offset + 499).execute().data
             registrations.extend(page)
             if len(page) < 500:
                 return registrations
             offset += 500
     except APIError as exc:
+        if exc.code in ("PGRST204", "42703"):
+            raise HTTPException(503, "Apply scripts/sql/camp_registration_capacity.sql in Supabase to load clinic registration details.") from None
         raise offering_schema_error(exc) from None
     except HTTPError:
         raise HTTPException(503, "Could not load camp registrations.") from None
+
+
+REGISTRATION_DETAILS = (
+    "id,created_at,session_label,price_label,amount_cents,guardian_name,guardian_email,guardian_phone,"
+    "participant_name,participant_grade,participant_birth_date,registration_answers,waiver_confirmed,status"
+)
+
+
+@router.get("/staff/camp-registrations", dependencies=[Depends(require_staff)])
+def staff_camp_registrations(response: Response, db: Client = Depends(get_booking_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return camp_registration_rows(db.table("camp_registrations").select(
+        f"{REGISTRATION_DETAILS},offerings(slug,name,category,capacity)"
+    ).is_("removed_at", "null"))
+
+
+@router.delete("/staff/clinic-registrations/{registration_id}", dependencies=[Depends(require_staff)])
+def remove_staff_clinic_registration(registration_id: UUID, db: Client = Depends(get_booking_db)):
+    registration_id = str(registration_id)
+    try:
+        rows = db.table("camp_registrations").select("id,removed_at,offerings!inner(category)").eq(
+            "id", registration_id
+        ).eq("offerings.category", "clinic").limit(1).execute().data
+        if not rows:
+            raise HTTPException(404, "Clinic registration not found.")
+        if rows[0]["removed_at"] is None:
+            db.table("camp_registrations").update({"removed_at": datetime.now(timezone.utc).isoformat()}).eq(
+                "id", registration_id
+            ).is_("removed_at", "null").execute()
+    except APIError as exc:
+        if exc.code in ("PGRST204", "42703"):
+            raise HTTPException(503, "Apply scripts/sql/camp_registration_capacity.sql in Supabase before removing registrations.") from None
+        raise HTTPException(503, "Could not remove the clinic registration. Please try again.") from None
+    except HTTPError:
+        raise HTTPException(503, "Could not remove the clinic registration. Please try again.") from None
+    return {"removed": True}
+
+
+@router.get("/staff/clinics/{slug}/roster.pdf", dependencies=[Depends(require_staff)], response_class=Response)
+def staff_clinic_roster(slug: Service, db: Client = Depends(get_booking_db), session: str | None = None):
+    try:
+        clinics = db.table("offerings").select("id,name,program_data").eq(
+            "slug", slug
+        ).eq("category", "clinic").limit(1).execute().data
+    except APIError as exc:
+        raise offering_schema_error(exc) from None
+    except HTTPError:
+        raise HTTPException(503, "Could not load the clinic roster.") from None
+    if not clinics:
+        raise HTTPException(404, "Clinic not found.")
+
+    clinic = clinics[0]
+    query = db.table("camp_registrations").select(REGISTRATION_DETAILS).eq(
+        "offering_id", clinic["id"]
+    ).is_("removed_at", "null")
+    if session is not None:
+        query = query.eq("session_label", session)
+    registrations = camp_registration_rows(query)
+    configured_sessions = (clinic.get("program_data") or {}).get("sessions", [])
+    sessions = list(dict.fromkeys([*configured_sessions, *(row["session_label"] for row in registrations)]))
+    scope = "all-dates"
+    if session is not None:
+        if session not in sessions:
+            raise HTTPException(404, "Session not found for this clinic.")
+        sessions = [session]
+        scope = re.sub(r"[^a-z0-9]+", "-", session.lower()).strip("-")[:80] or "session"
+
+    return Response(
+        clinic_roster_pdf(clinic["name"], sessions, registrations),
+        media_type="application/pdf",
+        headers={"Cache-Control": "private, no-store", "Content-Disposition": f'attachment; filename="{slug}-roster-{scope}.pdf"'},
+    )
 
 
 @router.delete("/staff/offerings/{slug}", dependencies=[Depends(require_staff)])

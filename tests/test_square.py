@@ -47,6 +47,72 @@ class SquareTests(unittest.TestCase):
         self.settings.square_environment='production'
         self.assertFalse(self.client.get('/api/square/config').json()['enabled'])
 
+    def test_clinic_checkout_requires_birth_date_and_saves_named_answers(self):
+        field_id = str(uuid4())
+        field = {'id': field_id, 'label': 'Jersey size'}
+        clinic = {'id': str(uuid4()), 'name': 'Test Clinic', 'category': 'clinic', 'published': True,
+                  'program_data': {'sessions': ['11/29/26'], 'price_options': [{'label': 'Clinic', 'price_cents': 4500}],
+                                   'registration_fields': [field]}}
+        offerings, registrations = Mock(), Mock()
+        self.db.table.side_effect = {'offerings': offerings, 'camp_registrations': registrations}.__getitem__
+        offerings.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [clinic]
+        find_registration = registrations.select.return_value.eq.return_value.limit.return_value.execute
+        find_registration.return_value.data = []
+        path = '/api/square/camp-checkout'
+        body = dict(request_id=str(uuid4()), service_slug='test-clinic', session_label='11/29/26',
+                    price_label='Clinic', guardian_name='Test Guardian', guardian_email='guardian@example.com',
+                    guardian_phone='631-555-0123', participant_name='Test Player', participant_grade='Grade 4',
+                    waiver_confirmed=True)
+        self.assertEqual(self.client.post(path, json=body).status_code, 422)
+        body['participant_birth_date'] = '2016-08-14'
+        self.assertEqual(self.client.post(path, json=body).status_code, 422)
+        body['registration_answers'] = {field_id: ' Youth M '}
+        self.assertEqual(self.client.post(path, json=body | {'participant_birth_date': '2099-01-01'}).status_code, 422)
+        self.assertEqual(self.client.post(path, json=body | {'registration_answers': {str(uuid4()): 'Youth M'}}).status_code, 422)
+        self.db.rpc.assert_not_called()
+
+        saved = body | {'offering_id': clinic['id'], 'amount_cents': 4500, 'status': 'awaiting_payment',
+                        'registration_answers': [field | {'value': 'Youth M'}]}
+        self.db.rpc.return_value.execute.return_value.data = body['request_id']
+        find_registration.side_effect = [SimpleNamespace(data=[]), SimpleNamespace(data=[saved])]
+        checkout_url = 'https://sandbox.square.link/test-clinic'
+        with patch('app.routes.square.square_request', return_value=(200, {'payment_link': {'order_id': 'test', 'url': checkout_url}})) as square:
+            result = self.client.post(path, json=body)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), {'checkout_url': checkout_url})
+            self.assertNotIn('2016-08-14', str(square.call_args))
+            self.assertNotIn('Youth M', str(square.call_args))
+        rpc_name, rpc_args = self.db.rpc.call_args.args
+        self.assertEqual(rpc_name, 'begin_clinic_registration')
+        self.assertEqual(rpc_args['p_participant_birth_date'], '2016-08-14')
+        self.assertEqual(rpc_args['p_registration_answers'], [field | {'value': 'Youth M'}])
+
+        find_registration.side_effect = None
+        find_registration.return_value.data = [saved | {'payment_link_url': checkout_url}]
+        clinic['program_data']['registration_fields'] = []
+        self.assertEqual(self.client.post(path, json=body).json(), {'checkout_url': checkout_url})
+        self.assertEqual(self.client.post(path, json=body | {'registration_answers': {field_id: 'Youth S'}}).status_code, 409)
+        find_registration.return_value.data[0]['removed_at'] = '2026-11-29T20:00:00Z'
+        removed = self.client.post(path, json=body)
+        self.assertEqual(removed.status_code, 409)
+        self.assertIn('was removed', removed.json()['detail'])
+        self.db.rpc.assert_called_once()
+
+        clinic['program_data']['registration_fields'] = [field]
+        retry = body | {'request_id': str(uuid4())}
+        find_registration.side_effect = [SimpleNamespace(data=[]), SimpleNamespace(data=[saved | {'payment_link_url': checkout_url}])]
+        with patch('app.routes.square.square_request') as square:
+            self.assertEqual(self.client.post(path, json=retry).json(), {'checkout_url': checkout_url})
+            square.assert_not_called()
+        self.assertEqual(self.db.rpc.call_args.args[1]['p_id'], retry['request_id'])
+        registrations.select.return_value.eq.assert_called_with('request_id', body['request_id'])
+
+        paid = saved | {'payment_link_url': checkout_url, 'status': 'paid'}
+        find_registration.side_effect = [SimpleNamespace(data=[]), SimpleNamespace(data=[paid])]
+        response = self.client.post(path, json=retry)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('already been paid', response.json()['detail'])
+
     def test_success_and_retries_use_durable_key_amount_and_source(self):
         self.db.rpc.return_value.execute.return_value.data={'status':'completed'}
         with patch('app.routes.square.square_request',return_value=(200,{'payment':self.payment})) as api:

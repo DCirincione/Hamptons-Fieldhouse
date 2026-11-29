@@ -33,6 +33,7 @@ PyJWT==2.15.0
 pypdf==6.19.0
 python-dotenv==1.2.3
 realtime==2.31.0
+reportlab==5.1.2
 starlette==1.7.0
 storage3==2.31.0
 StrEnum==0.4.15

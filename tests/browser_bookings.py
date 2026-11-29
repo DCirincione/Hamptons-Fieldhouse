@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from app.auth import get_auth_client
+from app.clinic_roster import clinic_roster_pdf
 from pathlib import Path
 from fastapi.testclient import TestClient
 from playwright.sync_api import sync_playwright
@@ -70,6 +71,20 @@ with patch('app.main.get_rental_catalog', return_value=catalog), TestClient(app)
             remove_requests.append(request.post_data_json)
             schedule_blocks.clear()
             route.fulfill(json={'removed':1})
+        elif parsed.path == '/api/bookings/staff/offerings':
+            route.fulfill(json=[dict(slug='test-clinic', name='Test Clinic', category='clinic', capacity=18,
+                                     program_data={'sessions': ['11/29/26', '12/6/26']})])
+        elif parsed.path == '/api/bookings/staff/camp-registrations':
+            route.fulfill(json=[])
+        elif parsed.path == '/api/bookings/staff/clinics/test-clinic/roster.pdf':
+            assert request.headers.get('x-fieldhouse-request') == '1'
+            session = parse_qs(parsed.query).get('session', [None])[0]
+            sessions = [session] if session else ['11/29/26', '12/6/26']
+            scope = session.replace('/', '-') if session else 'all-dates'
+            route.fulfill(body=clinic_roster_pdf('Test Clinic', sessions, []), headers={
+                'content-type': 'application/pdf',
+                'content-disposition': f'attachment; filename="test-clinic-roster-{scope}.pdf"',
+            })
         elif parsed.path == '/api/bookings/staff':
             assert request.headers.get('x-fieldhouse-request') == '1'
             route.fulfill(json=[] if staff_state == 'cancelled' else [dict(id='test-id', status=staff_state, offerings={'name':'Full Field'}, starts_at=starts, ends_at=(target+timedelta(hours=1)).isoformat(), first_name='<script>test</script>', last_name='Customer',party_size=10,email='test@example.com',phone_number='6315550123',total_price_cents=20000,payment_method='venmo',payment_status=staff_payment,own_food=False,notes='Test note',booking_line_items=[])])
@@ -210,6 +225,14 @@ with patch('app.main.get_rental_catalog', return_value=catalog), TestClient(app)
     page.locator('#availability-tab').click()
     assert page.locator('#staff-schedule').is_visible()
     assert page.locator('#staff-reservations').is_visible()
+    clinic = page.locator('[data-slug="test-clinic"].camp-enrollment-program')
+    clinic.locator('summary').click()
+    for label, scope in [('Export date (PDF) for Test Clinic, 11/29/26', '11-29-26'),
+                         ('Export all dates (PDF) for Test Clinic', 'all-dates')]:
+        with page.expect_download() as downloaded:
+            clinic.get_by_role('button', name=label, exact=True).click()
+        assert downloaded.value.suggested_filename == f'test-clinic-roster-{scope}.pdf'
+        assert downloaded.value.path().read_bytes().startswith(b'%PDF-')
     assert page.locator('#reservations-tab').count() == 0
     assert page.locator('#schedule-calendar .calendar-pending').count() == 1
     assert page.locator('.hours-weekday[open]').count() == 0

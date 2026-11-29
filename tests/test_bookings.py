@@ -1,10 +1,12 @@
 import unittest
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
+from pypdf import PdfReader
 
 from app.main import app
 from app.config import Settings, get_settings
@@ -80,6 +82,125 @@ class BookingAPITests(unittest.TestCase):
             self.assertEqual(self.client.post(f'/api/bookings/staff/{uuid4()}', json={'action': 'approve'}, headers=headers).status_code, 401)
         self.db.table.assert_not_called()
         self.db.rpc.assert_not_called()
+
+    def test_clinic_roster_requires_admin(self):
+        path = '/api/bookings/staff/clinics/test-clinic/roster.pdf'
+        self.auth.auth.get_user.return_value.user.app_metadata = {}
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.db.table.assert_not_called()
+
+    def test_clinic_registration_removal_requires_admin(self):
+        path = f'/api/bookings/staff/clinic-registrations/{uuid4()}'
+        self.auth.auth.get_user.return_value.user.app_metadata = {}
+        self.assertEqual(self.client.delete(path).status_code, 403)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.delete(path).status_code, 401)
+        self.db.table.assert_not_called()
+
+    def test_admin_removes_a_clinic_registration_once(self):
+        registration_id = str(uuid4())
+        path = f'/api/bookings/staff/clinic-registrations/{registration_id}'
+        table = self.db.table.return_value
+        lookup = table.select.return_value
+        lookup.eq.return_value = lookup.limit.return_value = lookup
+        lookup.execute.return_value.data = [{'id': registration_id, 'removed_at': None}]
+
+        self.assertEqual(self.client.delete(path).json(), {'removed': True})
+        lookup.eq.assert_any_call('id', registration_id)
+        lookup.eq.assert_any_call('offerings.category', 'clinic')
+        self.assertEqual(set(table.update.call_args.args[0]), {'removed_at'})
+        table.update.return_value.eq.assert_called_once_with('id', registration_id)
+        table.update.return_value.eq.return_value.is_.assert_called_once_with('removed_at', 'null')
+
+        lookup.execute.return_value.data[0]['removed_at'] = '2026-11-29T20:00:00Z'
+        self.assertEqual(self.client.delete(path).json(), {'removed': True})
+        lookup.execute.return_value.data = []
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        self.assertEqual(table.update.call_count, 1)
+
+    def test_staff_registration_list_excludes_removed_entries(self):
+        query = self.db.table.return_value.select.return_value
+        query.is_.return_value = query.order.return_value = query.range.return_value = query
+        query.execute.return_value.data = []
+        response = self.client.get('/api/bookings/staff/camp-registrations')
+        self.assertEqual(response.json(), [])
+        query.is_.assert_called_once_with('removed_at', 'null')
+
+    def test_admin_saves_named_registration_fields_for_clinics(self):
+        field = {'id': str(uuid4()), 'label': 'Jersey size'}
+        body = dict(name='Test Clinic', description='', details=[], price_cents=None,
+                    duration_minutes=60, capacity=18, published=True, sort_order=10,
+                    program_data={'registration_fields': [field | {'label': ' Jersey size '}]})
+        table = self.db.table.return_value
+        table.insert.return_value.select.return_value.execute.return_value.data = [{'id': 'clinic-id', 'slug': 'test-clinic'}]
+        table.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{'id': 'clinic-id', 'category': 'clinic'}]
+        path = '/api/bookings/staff/offerings'
+        self.assertEqual(self.client.post(path, json=body | {'slug': 'test-clinic', 'category': 'clinic'}).status_code, 201)
+        self.assertEqual(table.insert.call_args.args[0]['program_data']['registration_fields'], [field])
+        self.assertEqual(self.client.put(f'{path}/test-clinic', json=body).status_code, 200)
+        self.assertEqual(table.update.call_args.args[0]['program_data']['registration_fields'], [field])
+        self.assertEqual(self.client.post(path, json=body | {'slug': 'test-camp', 'category': 'camp'}).status_code, 422)
+        duplicate = body | {'program_data': {'registration_fields': [field, field | {'id': str(uuid4()), 'label': 'jersey SIZE'}]}}
+        self.assertEqual(self.client.put(f'{path}/test-clinic', json=duplicate).status_code, 422)
+
+    def test_clinic_roster_downloads_a_date_or_all_dates(self):
+        offerings = Mock()
+        rows = Mock()
+        self.db.table.side_effect = {'offerings': offerings, 'camp_registrations': rows}.__getitem__
+        offering_query = offerings.select.return_value
+        offering_query.eq.return_value = offering_query
+        offering_query.limit.return_value = offering_query
+        offering_query.execute.return_value.data = [{
+            'id': 'clinic-id', 'name': 'Clinic & Skills', 'program_data': {'sessions': ['11/29/26', '12/6/26']},
+        }]
+        query = rows.select.return_value
+        query.eq.return_value = query.is_.return_value = query.order.return_value = query.range.return_value = query
+        date_rows = [
+            {'session_label': '11/29/26', 'participant_name': 'José <Reyes>', 'status': 'paid',
+             'participant_grade': 'Grade 4', 'participant_birth_date': '2016-08-14',
+             'guardian_name': 'Test Guardian', 'guardian_email': 'guardian@example.com',
+             'guardian_phone': '631-555-0123', 'price_label': 'Full clinic', 'amount_cents': 4500,
+             'waiver_confirmed': True, 'created_at': '2026-11-29T20:00:00Z',
+             'registration_answers': [{'id': str(uuid4()), 'label': 'Jersey & Size', 'value': 'Youth <M>'}]},
+            {'session_label': '11/29/26', 'participant_name': 'Avery Test', 'status': 'awaiting_payment'},
+            {'session_label': '11/29/26', 'participant_name': 'Failed Attempt', 'status': 'payment_failed'},
+        ]
+        path = '/api/bookings/staff/clinics/test-clinic/roster.pdf'
+        query.execute.return_value.data = date_rows + [
+            {'session_label': '11/22/26', 'participant_name': 'Historical Signup', 'status': 'paid'},
+        ]
+        full = self.client.get(path)
+        self.assertEqual(full.status_code, 200)
+        self.assertEqual(full.headers['cache-control'], 'private, no-store')
+        self.assertEqual(full.headers['content-disposition'], 'attachment; filename="test-clinic-roster-all-dates.pdf"')
+        full_text = PdfReader(BytesIO(full.content)).pages[0].extract_text()
+        self.assertIn('12/6/26', full_text)
+        self.assertIn('No active registrations', full_text)
+        self.assertIn('Historical Signup', full_text)
+        offering_query.eq.assert_any_call('category', 'clinic')
+        query.eq.assert_called_once_with('offering_id', 'clinic-id')
+        query.is_.assert_called_once_with('removed_at', 'null')
+
+        query.execute.return_value.data = date_rows
+        daily = self.client.get(path, params={'session': '11/29/26'})
+        self.assertEqual(daily.status_code, 200)
+        self.assertEqual(daily.headers['content-type'], 'application/pdf')
+        self.assertEqual(daily.headers['content-disposition'], 'attachment; filename="test-clinic-roster-11-29-26.pdf"')
+        query.eq.assert_any_call('session_label', '11/29/26')
+        daily_text = PdfReader(BytesIO(daily.content)).pages[0].extract_text()
+        for expected in ('Clinic & Skills', '11/29/26', 'José <Reyes>', 'Avery Test', 'Awaiting payment',
+                         'Grade 4', '2016-08-14', 'Test Guardian', 'guardian@example.com', '631-555-0123',
+                         'Full clinic', '$45.00', 'Confirmed', '03:00 PM EST', 'Jersey & Size', 'Youth <M>'):
+            self.assertIn(expected, daily_text)
+            self.assertIn(expected, full_text)
+        for excluded in ('12/6/26', 'Historical Signup', 'Failed Attempt'):
+            self.assertNotIn(excluded, daily_text)
+
+        query.execute.return_value.data = []
+        self.assertEqual(self.client.get(path, params={'session': '12/6/26'}).status_code, 200)
+        self.assertEqual(self.client.get(path, params={'session': '12/13/26'}).status_code, 404)
 
     def test_staff_approval_uses_restricted_rpc(self):
         self.client.cookies.set('fh_access', 'verified-session')

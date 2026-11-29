@@ -61,6 +61,8 @@
       <label>Phone<input id="camp-guardian-phone" type="tel" autocomplete="tel" required maxlength="30"></label>
       <label>Participant name<input id="camp-participant-name" required maxlength="160"></label>
       <label>Participant grade<input id="camp-participant-grade" required maxlength="80" placeholder="For example, Grade 4"></label>
+      <label hidden>Participant date of birth<input id="clinic-participant-birth-date" type="date" disabled></label>
+      <div id="clinic-registration-answers"></div>
     </div>
     <label class="camp-waiver-confirm"><input id="camp-waiver-confirmed" type="checkbox" required><span>I confirm that the participant’s parent or guardian has <a href="https://waiver.smartwaiver.com/w/xmreh5y8zi6znfqhpwnvbw/web/" target="_blank" rel="noopener noreferrer">completed the participant waiver</a>.</span></label>
     <p class="camp-registration-consent">You’ll continue to Square’s secure checkout to pay the selected registration price.</p>
@@ -82,5 +84,5 @@
 <script src="/assets/rentals.js?v=3" defer></script>
 <script src="/assets/square-payments.js?v=15" defer></script>
 <script src="/assets/booking-calendar.js?v=10" defer></script>
-<script src="/assets/program-registration.js?v=2" defer></script>
+<script src="/assets/program-registration.js?v=3" defer></script>
 {% endblock %}

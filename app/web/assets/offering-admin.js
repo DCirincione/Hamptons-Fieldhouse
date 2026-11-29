@@ -93,7 +93,53 @@
     controls.append(arrows);
     return controls;
   }
-  function programEditor(value = {}, slug = null) {
+  function clinicFieldsEditor(fields, category) {
+    const fieldset = document.createElement('fieldset');
+    fieldset.className = 'offering-admin-details-field clinic-registration-editor';
+    const legend = document.createElement('legend'); legend.textContent = 'Clinic registration fields';
+    const birthDate = document.createElement('p'); birthDate.textContent = 'Participant date of birth is required for every clinic.';
+    const list = document.createElement('div'); list.className = 'clinic-registration-editor-list';
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'staff-utility';
+    add.textContent = 'Add registration field';
+    const maxFields = 10;
+    function addField(field) {
+      const row = document.createElement('div'); row.className = 'clinic-registration-editor-row';
+      const name = input('text', field.label, {maxLength: 80}); name.dataset.fieldId = field.id;
+      name.addEventListener('input', () => name.setCustomValidity(''));
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'staff-utility';
+      remove.textContent = 'Remove'; remove.setAttribute('aria-label', 'Remove registration field');
+      remove.addEventListener('click', () => { row.remove(); add.disabled = false; add.focus(); });
+      row.append(label('Field name', name), remove);
+      list.append(row);
+      add.disabled = list.childElementCount >= maxFields;
+      return name;
+    }
+    fields.forEach(addField);
+    add.addEventListener('click', () => addField({id: crypto.randomUUID(), label: ''}).focus());
+    function updateCategory() {
+      fieldset.hidden = (typeof category === 'string' ? category : category.value) !== 'clinic';
+      fieldset.disabled = fieldset.hidden;
+    }
+    if (typeof category !== 'string') category.addEventListener('change', updateCategory);
+    updateCategory();
+    fieldset.append(legend, birthDate, list, add);
+    return {
+      fieldset,
+      read() {
+        if (fieldset.hidden) return [];
+        const names = new Set();
+        return [...list.querySelectorAll('input')].map(control => {
+          const name = control.value.trim();
+          const key = name.toLowerCase();
+          control.setCustomValidity(!name ? 'Enter a field name.' : names.has(key) ? 'Use a different field name.' : '');
+          names.add(key);
+          return {id: control.dataset.fieldId, label: name};
+        });
+      },
+      clearValidation() { list.querySelectorAll('input').forEach(control => control.setCustomValidity('')); }
+    };
+  }
+  function programEditor(value = {}, slug = null, category = 'camp') {
     const data = value || {};
     const panel = document.createElement('details'); panel.className = 'offering-program-editor';
     const summary = document.createElement('summary'); summary.textContent = 'Program details, sessions & registration';
@@ -142,6 +188,8 @@
     const pricesLabel = label('Registration options and price', prices); addHelp(prices, 'One per line, using “Half day | 250” or “Full day | 375”.');
     const notesLabel = label('Important notes (one per line)', notes);
     grid.append(flyerField, label('Age or grade range', age), sessionsLabel, activitiesLabel, pricesLabel, notesLabel);
+    const clinicFields = clinicFieldsEditor(data.registration_fields || [], category);
+    grid.append(clinicFields.fieldset);
     panel.append(summary, grid);
     async function optimize(file) {
       if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG, or WebP flyer image.');
@@ -183,7 +231,11 @@
       panel,
       hasSelectedFlyer: () => Boolean(flyerFile.files?.[0]),
       uploadSelectedFlyer,
-      reportValidity: () => prices.reportValidity(),
+      reportValidity(invalidControl) {
+        panel.open = true;
+        invalidControl.reportValidity();
+        clinicFields.clearValidation();
+      },
       read() {
         const priceLines = prices.value.split('\n').map(line => line.trim()).filter(Boolean);
         const options = [];
@@ -194,13 +246,16 @@
           options.push({label: match[1].trim(), price_cents: Math.round(Number(match[2]) * 100)});
         }
         prices.setCustomValidity(invalid ? 'Use one option per line in the format “Half day | 250”.' : '');
+        const registrationFields = clinicFields.read();
+        const invalidControl = invalid ? prices : clinicFields.fieldset.querySelector('input:invalid');
         return {
-          valid: !invalid,
+          invalidControl,
           data: {
             flyer_url: data.flyer_url || '', flyer_storage_path: data.flyer_storage_path || '', age_range: age.value.trim(),
             sessions: sessions.value.split('\n').map(line => line.trim()).filter(Boolean),
             activities: activities.value.split('\n').map(line => line.trim()).filter(Boolean),
             price_options: options,
+            registration_fields: registrationFields,
             notes: notes.value.split('\n').map(line => line.trim()).filter(Boolean),
             square_checkout_enabled: Boolean(data.square_checkout_enabled)
           }
@@ -235,7 +290,7 @@
     const details = textarea((item.details || []).join('\n'), 5); details.setAttribute('aria-describedby', `offering-help-${item.slug}`);
     const program = ['camp', 'clinic', 'event'].includes(item.category);
     const bookable = !program;
-    const programData = program ? programEditor({...item.program_data, square_checkout_enabled: item.square_checkout_enabled}, item.slug) : null;
+    const programData = program ? programEditor({...item.program_data, square_checkout_enabled: item.square_checkout_enabled}, item.slug, item.category) : null;
     const price = input('number', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), {min: 0, max: 100000, step: '0.01', required: bookable});
     const duration = input('number', item.duration_minutes || 60, {min: 15, max: 720, step: 15, required: true});
     const capacity = input('number', item.capacity, {min: 1, max: 500});
@@ -301,8 +356,8 @@
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      const campData = programData ? programData.read() : {valid: true, data: {}};
-      if (!campData.valid) { programData.reportValidity(); return; }
+      const campData = programData ? programData.read() : {data: {}};
+      if (campData.invalidControl) { programData.reportValidity(campData.invalidControl); return; }
       const values = {
         name: name.value.trim(), description: description.value.trim(),
         details: details.value.split('\n').map(line => line.trim()).filter(Boolean),
@@ -361,7 +416,6 @@
     const isBirthday = category === 'birthday';
     const isBookable = isRental || isBirthday;
     const isProgram = !isBookable;
-    const programData = isBookable ? null : programEditor({});
     const price = input('number', '', {min: 0, max: 100000, step: '0.01', required: isBookable});
     const duration = input('number', isBirthday ? 90 : 60, {min: isBirthday ? 75 : 15, max: 720, step: 15, required: true});
     const capacity = input('number', isBirthday ? 12 : '', {min: 1, max: 500});
@@ -373,6 +427,7 @@
       categoryInput = document.createElement('select');
       [['camp', 'Camp'], ['clinic', 'Clinic']].forEach(([value, text]) => { const option = document.createElement('option'); option.value = value; option.textContent = text; categoryInput.append(option); });
     }
+    const programData = isProgram ? programEditor({}, null, categoryInput) : null;
     const grid = document.createElement('div'); grid.className = 'offering-admin-fields';
     const priceLabel = label('Price (USD)', price); priceLabel.hidden = !isBookable;
     const durationLabel = label('Duration (minutes)', duration); durationLabel.hidden = !isBookable;
@@ -402,8 +457,8 @@
     form.append(publishedLabel, actions, feedback);
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      const campData = programData ? programData.read() : {valid: true, data: {}};
-      if (!campData.valid) { programData.reportValidity(); return; }
+      const campData = programData ? programData.read() : {data: {}};
+      if (campData.invalidControl) { programData.reportValidity(campData.invalidControl); return; }
       const slug = serviceSlug(name.value);
       if (!slug) { name.setCustomValidity('Enter a name with at least one letter or number.'); name.reportValidity(); name.setCustomValidity(''); return; }
       submit.disabled = true; cancel.disabled = true; feedback.textContent = 'Creating…';

@@ -11,6 +11,8 @@
   const bySlug = new Map(programs.map(program => [program.slug, program]));
   const sessionSelect = document.getElementById('camp-registration-session');
   const priceSelect = document.getElementById('camp-registration-price');
+  const birthDate = document.getElementById('clinic-participant-birth-date');
+  const answerFields = document.getElementById('clinic-registration-answers');
   const status = document.getElementById('camp-registration-status');
   const submit = form.querySelector('[type="submit"]');
   let requestId = '';
@@ -101,6 +103,20 @@
     fill(sessionSelect, program.program_data.sessions || [], value => value, value => value);
     fill(priceSelect, program.program_data.price_options || [], value => value.label,
       value => `${value.label} · ${new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(value.price_cents / 100)}`);
+    const isClinic = program.category === 'clinic';
+    birthDate.parentElement.hidden = !isClinic;
+    birthDate.disabled = !isClinic;
+    birthDate.required = isClinic;
+    birthDate.value = '';
+    birthDate.max = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+    const customFields = isClinic ? program.program_data.registration_fields || [] : [];
+    answerFields.replaceChildren(...customFields.map(field => {
+      const label = text('label', '', field.label);
+      const input = document.createElement('input');
+      input.name = field.id; input.maxLength = 160; input.required = true; input.pattern = '.*\\S.*';
+      label.append(input);
+      return label;
+    }));
     requestId = crypto.randomUUID(); status.textContent = ''; submit.disabled = false;
     dialog.showModal();
   }));
@@ -124,6 +140,12 @@
       participant_grade: document.getElementById('camp-participant-grade').value.trim(),
       waiver_confirmed: document.getElementById('camp-waiver-confirmed').checked
     };
+    if (!birthDate.disabled) {
+      registration.participant_birth_date = birthDate.value;
+      registration.registration_answers = Object.fromEntries(
+        [...answerFields.querySelectorAll('input')].map(input => [input.name, input.value.trim()])
+      );
+    }
     submit.disabled = true; status.textContent = 'Saving registration and opening secure checkout…';
     try {
       await window.fieldhouseSquare.registerCamp(registration);

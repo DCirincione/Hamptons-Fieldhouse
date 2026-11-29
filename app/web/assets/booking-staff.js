@@ -1,6 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   let generation = 0, activeSection = 'availability', bookings = null, bookingsGeneration = 0, hoursGeneration = 0;
+  let enrollmentGeneration = 0;
   let dateHoursDirty = false, dateHoursDay = null;
   function showSection(section) {
     activeSection = section;
@@ -19,13 +20,18 @@
   $('gallery-tab').addEventListener('click', () => { showSection('gallery'); window.dispatchEvent(new Event('fieldhouse:gallery-open')); });
   const money = n => new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(n / 100);
   const date = value => new Date(value).toLocaleString('en-US', {timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short'});
-  async function call(path, options = {}) {
+  async function staffResponse(path, options = {}) {
     const response = await window.fieldhouseAuth.fetch(`/api/bookings/staff${path}`, options);
     if (response.status === 401) { location.replace('/account?next=admin'); throw new Error('Please sign in again.'); }
     if (response.status === 403) { location.replace('/account'); throw new Error('Admin permission is required.'); }
-    const data = await response.json();
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not process this request.');
-    return data;
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(typeof data?.detail === 'string' ? data.detail : 'Could not process this request.');
+    }
+    return response;
+  }
+  async function call(path, options = {}) {
+    return (await staffResponse(path, options)).json();
   }
   async function load() {
     ++generation;
@@ -58,6 +64,60 @@
     ? new Date(value).toLocaleString('en-US', {timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short'})
     : 'Registration date unavailable';
   const campPaymentLabels = {paid: 'Paid', awaiting_payment: 'Awaiting payment', payment_failed: 'Payment failed'};
+  function clinicRosterButton(program, status, session) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'staff-utility camp-enrollment-export';
+    button.textContent = session === undefined ? 'Export all dates (PDF)' : 'Export date (PDF)';
+    button.setAttribute('aria-label', session === undefined
+      ? `Export all dates (PDF) for ${program.name}`
+      : `Export date (PDF) for ${program.name}, ${session}`);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      status.textContent = '';
+      try {
+        const query = session === undefined ? '' : `?${new URLSearchParams({session})}`;
+        const response = await staffResponse(`/clinics/${encodeURIComponent(program.slug)}/roster.pdf${query}`);
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'clinic-roster.pdf';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        status.textContent = error.message || 'Could not download the clinic roster.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return button;
+  }
+  function clinicRemovalActions(program, registration) {
+    const actions = document.createElement('div'); actions.className = 'clinic-registration-actions';
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'offering-remove-button'; remove.textContent = 'Remove from session';
+    const status = document.createElement('p'); status.setAttribute('role', 'status');
+    remove.addEventListener('click', async () => {
+      const participant = registration.participant_name;
+      const session = registration.session_label;
+      if (!window.confirm(`Remove ${participant} from ${program.name} on ${session}? Handle any refund separately in Square.`)) return;
+      remove.disabled = true;
+      status.textContent = '';
+      try {
+        await call(`/clinic-registrations/${encodeURIComponent(registration.id)}`, {method: 'DELETE'});
+        await loadCampRegistrations(`${participant} was removed from ${session}.`);
+        $('camp-enrollment-list').querySelector(`[data-slug="${CSS.escape(program.slug)}"] > summary`)?.focus();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        remove.disabled = false;
+      }
+    });
+    actions.append(remove, status);
+    return actions;
+  }
   function campEnrollmentCard(program, registrations) {
     const card = document.createElement('details');
     card.className = 'camp-enrollment-program';
@@ -71,6 +131,13 @@
     const programRegistrations = registrations.filter(registration => registration.offerings?.slug === program.slug);
     const sessions = [...new Set([...(program.program_data?.sessions || []), ...programRegistrations.map(registration => registration.session_label)])];
     const content = document.createElement('div'); content.className = 'camp-enrollment-program-content';
+    const isClinic = program.category === 'clinic';
+    const exportStatus = document.createElement('p');
+    if (isClinic) {
+      exportStatus.className = 'camp-enrollment-export-status';
+      exportStatus.setAttribute('role', 'status');
+      content.append(clinicRosterButton(program, exportStatus), exportStatus);
+    }
     if (!sessions.length) {
       const noSessions = document.createElement('p'); noSessions.textContent = 'No session dates are currently listed for this program.';
       content.append(noSessions);
@@ -88,7 +155,9 @@
       capacity.textContent = program.capacity == null
         ? `${reserved.length} seat${reserved.length === 1 ? '' : 's'} reserved · no limit set`
         : `${reserved.length} / ${program.capacity} seats reserved`;
-      sessionHeading.append(sessionTitle, capacity); sessionCard.append(sessionHeading);
+      sessionHeading.append(sessionTitle, capacity);
+      if (isClinic) sessionHeading.append(clinicRosterButton(program, exportStatus, session));
+      sessionCard.append(sessionHeading);
       const breakdown = document.createElement('p'); breakdown.className = 'camp-enrollment-payment-summary';
       breakdown.textContent = `${paidCount} paid · ${awaitingCount} awaiting payment${failedCount ? ` · ${failedCount} payment failed` : ''}`;
       sessionCard.append(breakdown);
@@ -112,22 +181,37 @@
         const email = document.createElement('a'); email.href = `mailto:${registration.guardian_email}`; email.textContent = registration.guardian_email;
         const phone = document.createElement('a'); phone.href = `tel:${registration.guardian_phone}`; phone.textContent = registration.guardian_phone;
         contact.append(email, phone);
-        const waiver = document.createElement('p'); waiver.textContent = 'Waiver confirmation: received';
+        const waiver = document.createElement('p'); waiver.textContent = `Waiver confirmation: ${registration.waiver_confirmed ? 'received' : 'unavailable'}`;
         const created = document.createElement('small'); created.textContent = `Registered ${campRegistrationDate(registration.created_at)} Eastern`;
-        details.append(participant, amount, guardian, contact, waiver, created); row.append(details); sessionCard.append(row);
+        details.append(participant);
+        if (isClinic) {
+          const birthDate = document.createElement('p');
+          birthDate.textContent = `Date of birth: ${registration.participant_birth_date || 'Not provided'}`;
+          details.append(birthDate);
+        }
+        details.append(amount, guardian, contact);
+        for (const answer of registration.registration_answers || []) {
+          const field = document.createElement('p'); field.textContent = `${answer.label}: ${answer.value}`;
+          details.append(field);
+        }
+        details.append(waiver, created);
+        if (isClinic) details.append(clinicRemovalActions(program, registration));
+        row.append(details); sessionCard.append(row);
       });
       content.append(sessionCard);
     });
     card.append(content);
     return card;
   }
-  async function loadCampRegistrations() {
+  async function loadCampRegistrations(announcement = '') {
     const status = $('camp-enrollment-status'), list = $('camp-enrollment-list');
     if (!status || !list) return;
+    const current = ++enrollmentGeneration;
     const openPrograms = new Set([...list.querySelectorAll('.camp-enrollment-program[open]')].map(card => card.dataset.slug));
     status.textContent = 'Loading camps, clinics, and registrations…';
     try {
       const [offerings, registrations] = await Promise.all([call('/offerings'), call('/camp-registrations')]);
+      if (current !== enrollmentGeneration) return;
       const programs = offerings.filter(item => ['camp', 'clinic'].includes(item.category));
       const knownPrograms = new Set(programs.map(program => program.slug));
       registrations.forEach(registration => {
@@ -142,14 +226,16 @@
         card.open = openPrograms.has(program.slug);
         return card;
       }));
-      status.textContent = programs.length
+      const summary = programs.length
         ? `${programs.length} camp${programs.length === 1 ? '' : 's'} or clinic${programs.length === 1 ? '' : 's'} · registration records include paid, awaiting payment, and failed attempts.`
         : 'There are no camps or clinics in the service catalog.';
+      status.textContent = announcement || summary;
     } catch (error) {
-      status.textContent = error.message || 'Could not load camp and clinic registrations.';
+      if (current !== enrollmentGeneration) return;
+      status.textContent = [announcement, error.message || 'Could not load camp and clinic registrations.'].filter(Boolean).join(' ');
     }
   }
-  $('camp-enrollment-refresh').addEventListener('click', loadCampRegistrations);
+  $('camp-enrollment-refresh').addEventListener('click', () => loadCampRegistrations());
   function renderBookings() {
     $('staff-bookings').replaceChildren();
     if (!bookings) { $('day-bookings-status').textContent = 'Loading bookings…'; return; }

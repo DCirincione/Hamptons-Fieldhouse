@@ -383,6 +383,7 @@ html { scroll-behavior: smooth; }
 .camp-registration-dialog::backdrop { background: rgb(0 20 50 / 68%); }
 .camp-registration-dialog h2 { margin: 0 42px 24px 0; color: var(--navy); font-family: var(--font-heading); font-size: clamp(28px, 5vw, 38px); line-height: 1.05; }
 .camp-registration-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+#clinic-registration-answers { display: contents; }
 .camp-registration-fields label { display: grid; gap: 7px; color: var(--ink); font-size: 13px; font-weight: 650; }
 .camp-registration-fields input, .camp-registration-fields select { width: 100%; min-width: 0; box-sizing: border-box; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; }
 .camp-waiver-confirm { display: flex; align-items: flex-start; gap: 10px; margin: 20px 0 12px; line-height: 1.55; }
@@ -622,6 +623,13 @@ body.booking-modal-open { overflow: hidden; }
 .offering-program-editor > summary { color: var(--navy); font-size: 14px; font-weight: 700; cursor: pointer; }
 .offering-program-editor .offering-admin-fields { margin-top: 16px; }
 .offering-program-editor .offering-admin-fields small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.clinic-registration-editor { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.clinic-registration-editor legend { padding-inline: 5px; color: var(--navy); font-size: 14px; font-weight: 700; }
+.clinic-registration-editor p { margin: 0; color: var(--muted); font-size: 14px; }
+.clinic-registration-editor-list { display: grid; gap: 10px; margin-top: 10px; }
+.clinic-registration-editor-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.clinic-registration-editor .staff-utility { color: var(--navy); }
+.clinic-registration-editor .staff-utility:disabled { opacity: .5; cursor: default; }
 .offering-admin-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .offering-remove-button { min-height: 42px; padding: 8px 12px; border: 1px solid #a32b43; border-radius: 8px; background: transparent; color: #8b1e35; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .offering-remove-button:hover { background: #fff2f4; }
@@ -650,6 +658,11 @@ body.booking-modal-open { overflow: hidden; }
 .camp-enrollment-session-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px 14px; }
 .camp-enrollment-session-heading h4 { margin: 0; color: var(--navy); font-size: 16px; }
 .camp-enrollment-session-heading strong { color: var(--ink); font-size: 13px; }
+.staff-utility.camp-enrollment-export { justify-self: start; border: 1px solid var(--line); background: var(--white); color: var(--navy); font-size: 14px; font-weight: 650; }
+.staff-utility.camp-enrollment-export:hover:not(:disabled) { border-color: var(--navy); }
+.staff-utility.camp-enrollment-export:disabled { opacity: .65; cursor: wait; }
+.camp-enrollment-program-content > .camp-enrollment-export-status { color: #9a2433; }
+.camp-enrollment-export-status:empty { position: absolute; }
 .camp-enrollment-payment-summary { margin: 5px 0 10px; color: var(--muted); font-size: 12px; }
 .camp-enrollment-empty { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .camp-enrollment-registration { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--white); }
@@ -665,6 +678,9 @@ body.booking-modal-open { overflow: hidden; }
 .camp-enrollment-contact { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .camp-enrollment-contact a { color: var(--navy); text-decoration: underline; }
 .camp-enrollment-registration-details small { color: var(--muted); }
+.clinic-registration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.clinic-registration-actions p { color: #9a2433; }
+.clinic-registration-actions p:empty { position: absolute; }
 .offering-extra-list { display: grid; gap: 8px; }
 .offering-extra-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, .35fr) auto auto; align-items: end; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .offering-extra-form label { display: grid; gap: 6px; margin: 0; font-size: 13px; font-weight: 650; }

@@ -2,14 +2,16 @@
 import base64
 import hashlib
 import hmac
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated
 from urllib.parse import urlparse
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from postgrest.exceptions import APIError
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import verified_customer
@@ -106,6 +108,8 @@ class CampRegistration(BaseModel):
     guardian_phone: str = Field(min_length=7, max_length=30)
     participant_name: str = Field(min_length=2, max_length=160)
     participant_grade: str = Field(min_length=1, max_length=80)
+    participant_birth_date: date | None = None
+    registration_answers: dict[UUID, Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]] = Field(default_factory=dict, max_length=10)
     waiver_confirmed: bool
 
     @field_validator('guardian_phone')
@@ -283,37 +287,54 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
         if not selected or int(selected.get('price_cents') or 0) <= 0:
             raise HTTPException(409, 'That registration option is no longer available. Refresh the page and try again.')
         amount_cents = int(selected['price_cents'])
-        existing = db.table('camp_registrations').select('*').eq('request_id', str(data.request_id)).limit(1).execute().data
-        registration = existing[0] if existing else None
-        if registration:
-            same = (registration['offering_id'] == offering['id']
-                    and registration['session_label'] == data.session_label
-                    and registration['price_label'] == data.price_label
-                    and registration['amount_cents'] == amount_cents
-                    and registration['guardian_name'] == data.guardian_name
-                    and registration['guardian_email'].casefold() == str(data.guardian_email).casefold()
-                    and registration['guardian_phone'] == data.guardian_phone
-                    and registration['participant_name'] == data.participant_name
-                    and registration['participant_grade'] == data.participant_grade)
-            if not same:
-                raise HTTPException(409, 'This registration request has already been used. Refresh the form and try again.')
+        birth_date = data.participant_birth_date.isoformat() if data.participant_birth_date else None
+        answers = {str(field_id): value for field_id, value in data.registration_answers.items()}
+        requested_id = str(data.request_id)
+        is_clinic = offering['category'] == 'clinic'
+        existing = db.table('camp_registrations').select('*').eq('request_id', requested_id).limit(1).execute().data
+        checkout_id = requested_id
+        if existing:
+            registration = existing[0]
         else:
+            fields = []
+            if is_clinic:
+                fields = program.get('registration_fields') or []
+                if not data.participant_birth_date or data.participant_birth_date > datetime.now(ZoneInfo('America/New_York')).date():
+                    raise HTTPException(422, 'Enter a valid participant date of birth.')
+            elif birth_date:
+                raise HTTPException(422, 'Date of birth is only collected for clinic registrations.')
+            if answers.keys() != {field['id'] for field in fields}:
+                raise HTTPException(422, 'Complete the clinic registration fields. If the form has changed, refresh the page and try again.')
+            saved_answers = [dict(id=field['id'], label=field['label'], value=answers[field['id']]) for field in fields]
             try:
-                db.rpc('reserve_camp_registration', {
-                    'p_id': str(data.request_id), 'p_offering_id': offering['id'],
+                function = 'begin_clinic_registration' if is_clinic else 'reserve_camp_registration'
+                reserved = db.rpc(function, {
+                    'p_id': requested_id, 'p_offering_id': offering['id'],
                     'p_session_label': data.session_label, 'p_price_label': data.price_label,
                     'p_amount_cents': amount_cents, 'p_guardian_name': data.guardian_name,
                     'p_guardian_email': str(data.guardian_email), 'p_guardian_phone': data.guardian_phone,
                     'p_participant_name': data.participant_name, 'p_participant_grade': data.participant_grade,
-                }).execute()
+                    'p_participant_birth_date': birth_date, 'p_registration_answers': saved_answers,
+                }).execute().data
+                if is_clinic:
+                    if not reserved:
+                        raise HTTPException(503, 'Could not load the saved registration. Please retry.')
+                    checkout_id = reserved
             except APIError as exc:
                 detail = getattr(exc, 'message', '') or str(exc)
                 if exc.code == 'P0001' and 'session is full' in detail.casefold():
                     raise HTTPException(409, 'That camp or clinic session is full. Choose another session or contact the Fieldhouse.') from None
                 if exc.code in ('PGRST202', 'PGRST205', 'PGRST204', '42P01', '42703'):
-                    raise HTTPException(503, 'Camp capacity needs a database update. Run scripts/sql/camp_registration_capacity.sql in Supabase.') from None
+                    raise HTTPException(503, 'Clinic registration needs a database update. Run scripts/sql/camp_registration_capacity.sql in Supabase.') from None
                 raise
-        registration = db.table('camp_registrations').select('*').eq('request_id', str(data.request_id)).limit(1).execute().data[0]
+            rows = db.table('camp_registrations').select('*').eq('request_id', checkout_id).limit(1).execute().data
+            if not rows:
+                raise HTTPException(503, 'Could not load the saved registration. Please retry.')
+            registration = rows[0]
+        same_participant = registration['participant_name'] == data.participant_name
+        if checkout_id != requested_id:
+            same_participant = (' '.join(registration['participant_name'].lower().split())
+                                == ' '.join(data.participant_name.lower().split()))
         same = (registration['offering_id'] == offering['id']
                 and registration['session_label'] == data.session_label
                 and registration['price_label'] == data.price_label
@@ -321,10 +342,16 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
                 and registration['guardian_name'] == data.guardian_name
                 and registration['guardian_email'].casefold() == str(data.guardian_email).casefold()
                 and registration['guardian_phone'] == data.guardian_phone
-                and registration['participant_name'] == data.participant_name
-                and registration['participant_grade'] == data.participant_grade)
+                and same_participant
+                and registration['participant_grade'] == data.participant_grade
+                and registration.get('participant_birth_date') == birth_date
+                and {answer['id']: answer['value'] for answer in registration.get('registration_answers', [])} == answers)
         if not same:
+            if checkout_id != requested_id:
+                raise HTTPException(409, 'An active signup already exists for this participant and session. Contact the Fieldhouse to check or change it.')
             raise HTTPException(409, 'This registration request has already been used. Refresh the form and try again.')
+        if registration.get('removed_at'):
+            raise HTTPException(409, 'This clinic registration was removed. Start a new registration if you still want to attend.')
         if registration['status'] == 'paid':
             raise HTTPException(409, 'This registration has already been paid.')
         if registration['status'] == 'payment_failed':
@@ -337,12 +364,12 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
         if site.scheme == 'https' and site.hostname:
             options['redirect_url'] = settings.site_url.rstrip('/') + '/space-rentals?camp_registration=complete'
         code, result = square_request(settings, 'POST', '/online-checkout/payment-links', {
-            'idempotency_key': str(data.request_id),
+            'idempotency_key': checkout_id,
             'description': f"{offering['name']} · {data.price_label}",
-            'payment_note': f"Camp registration {data.request_id}",
-            'pre_populated_data': {'buyer_email': str(data.guardian_email)},
+            'payment_note': f"Camp registration {checkout_id}",
+            'pre_populated_data': {'buyer_email': registration['guardian_email']},
             'order': {
-                'location_id': credentials['location_id'], 'reference_id': str(data.request_id),
+                'location_id': credentials['location_id'], 'reference_id': checkout_id,
                 'line_items': [{
                     'name': f"{offering['name']} · {data.price_label} · {data.session_label}",
                     'quantity': '1',
@@ -360,7 +387,7 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
             raise HTTPException(502, 'Square could not start secure checkout. Your registration is saved; retry from this form.')
         db.table('camp_registrations').update({
             'square_order_id': order_id, 'payment_link_url': checkout_url,
-        }).eq('request_id', str(data.request_id)).execute()
+        }).eq('request_id', checkout_id).execute()
         return {'checkout_url': checkout_url}
     except HTTPException:
         raise
