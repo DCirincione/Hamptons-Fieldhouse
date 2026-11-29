@@ -46,6 +46,12 @@ class ContactTurnstileTests(unittest.TestCase):
             self.message | {'turnstile_token_hash': sha256(b'token').hexdigest()}, returning='minimal')
         self.alert.assert_called_once()
 
+    def test_contact_handler_loads_before_deferred_turnstile_callback(self):
+        page = self.client.get('/contact').text
+        self.assertIn('<form id="contact-form" method="post">', page)
+        self.assertIn('type="submit" disabled', page)
+        self.assertLess(page.index('/assets/contact.js'), page.index('&amp;onload=onContactTurnstileLoad'))
+
     def test_blocks_unverified_submissions_before_storage_and_email(self):
         self.assertEqual(self.client.post(self.path, json=self.message).status_code, 400)
         self.verify.assert_not_called()

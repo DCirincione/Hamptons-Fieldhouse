@@ -1,25 +1,16 @@
 const form = document.querySelector('#contact-form');
 const status = document.querySelector('#contact-status');
 const challenge = document.querySelector('#contact-turnstile');
+const button = form.querySelector('button[type="submit"]');
 let widgetId;
-if (challenge && window.turnstile) {
-  window.turnstile.ready(() => {
-    widgetId = window.turnstile.render(challenge, {
-      sitekey: challenge.dataset.sitekey,
-      action: 'contact',
-      size: challenge.clientWidth < 300 ? 'compact' : 'flexible',
-      appearance: 'interaction-only',
-      'response-field-name': 'turnstile_token',
-    });
-  });
-}
+let widgetFailed = false;
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const button = form.querySelector('button');
+  if (button.disabled) return;
   const data = Object.fromEntries(new FormData(form));
   for (const key of Object.keys(data)) data[key] = data[key].trim();
   if (challenge && !data.turnstile_token) {
-    status.textContent = widgetId == null
+    status.textContent = widgetId == null || widgetFailed
       ? 'Spam verification couldn’t load. Please reload the page or email us directly.'
       : 'Please wait for spam verification to finish, then send your message.';
     return;
@@ -56,3 +47,18 @@ form.addEventListener('submit', async (event) => {
     if (widgetId != null) window.turnstile.reset(widgetId);
   }
 });
+button.disabled = false;
+
+if (challenge) {
+  window.onContactTurnstileLoad = () => {
+    widgetId = window.turnstile.render(challenge, {
+      sitekey: challenge.dataset.sitekey,
+      action: 'contact',
+      size: challenge.clientWidth < 300 ? 'compact' : 'flexible',
+      appearance: 'interaction-only',
+      'response-field-name': 'turnstile_token',
+      callback: () => { widgetFailed = false; },
+      'error-callback': () => { widgetFailed = true; },
+    });
+  };
+}
