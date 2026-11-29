@@ -1,11 +1,30 @@
 const form = document.querySelector('#contact-form');
 const status = document.querySelector('#contact-status');
+const challenge = document.querySelector('#contact-turnstile');
+let widgetId;
+if (challenge && window.turnstile) {
+  window.turnstile.ready(() => {
+    widgetId = window.turnstile.render(challenge, {
+      sitekey: challenge.dataset.sitekey,
+      action: 'contact',
+      size: challenge.clientWidth < 300 ? 'compact' : 'flexible',
+      appearance: 'interaction-only',
+      'response-field-name': 'turnstile_token',
+    });
+  });
+}
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = form.querySelector('button');
   const data = Object.fromEntries(new FormData(form));
   for (const key of Object.keys(data)) data[key] = data[key].trim();
-  if (Object.values(data).some(value => !value)) {
+  if (challenge && !data.turnstile_token) {
+    status.textContent = widgetId == null
+      ? 'Spam verification couldn’t load. Please reload the page or email us directly.'
+      : 'Please wait for spam verification to finish, then send your message.';
+    return;
+  }
+  if (Object.entries(data).some(([key, value]) => key !== 'turnstile_token' && !value)) {
     status.textContent = 'Please fill in all fields.';
     return;
   }
@@ -19,9 +38,12 @@ form.addEventListener('submit', async (event) => {
     });
     const result = await response.json();
     if (!response.ok) {
-      status.textContent = response.status === 422
-        ? 'Please check your email and phone number, and make sure all fields are filled in.'
-        : 'We couldn’t save your message. Please try again or email us directly.';
+      if (response.status === 422) {
+        status.textContent = 'Please check your email and phone number, and make sure all fields are filled in.';
+      } else {
+        status.textContent = typeof result.detail === 'string' ? result.detail
+          : 'We couldn’t save your message. Please try again or email us directly.';
+      }
       return;
     }
     status.textContent = result.message;
@@ -31,5 +53,6 @@ form.addEventListener('submit', async (event) => {
   } finally {
     button.disabled = false;
     form.removeAttribute('aria-busy');
+    if (widgetId != null) window.turnstile.reset(widgetId);
   }
 });

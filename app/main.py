@@ -6,7 +6,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.auth import get_auth_client, current_user, is_admin
 from app.routes.accounts import router as accounts_router
 from app.routes.health import router as health_router
@@ -81,9 +81,10 @@ def about(request: Request):
 
 
 @app.get("/contact", include_in_schema=False)
-def contact(request: Request):
+def contact(request: Request, settings: Settings = Depends(get_settings)):
     return templates.TemplateResponse(
-        request=request, name="contact.html", context={"title": "Contact"}
+        request=request, name="contact.html",
+        context={"title": "Contact", "turnstile_site_key": settings.turnstile_site_key},
     )
 
 

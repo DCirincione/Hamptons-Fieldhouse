@@ -81,9 +81,16 @@ and [Supabase Python client](https://supabase.com/docs/reference/python/initiali
 ## Contact form
 
 `/contact` posts First Name, Last Name, Phone Number, Email, and Message to
-`/api/contact-messages`. Your existing `SUPABASE_URL` and publishable
-`SUPABASE_KEY` are used server-side. Messages can be viewed in the Supabase dashboard;
-public users cannot read them. The form reports success only after storage succeeds.
+`/api/contact-messages`. The endpoint writes through the server-only
+`SUPABASE_SERVICE_ROLE_KEY`. The form reports success after storage succeeds.
+
+To enable Cloudflare Turnstile, first deploy the service-role contact endpoint and
+apply `scripts/sql/contact_form_turnstile.sql` in the Supabase SQL Editor. The SQL
+blocks direct public inserts and prevents a challenge token from being used twice.
+Create a Managed widget for `hamptonsfieldhouse.com` and `www.hamptonsfieldhouse.com`,
+then add `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` to Vercel and redeploy.
+The server verifies the token, hostname, and contact form action before saving a
+message or sending an email alert. For local testing, use Cloudflare's test keys.
 
 Optional email alerts send new contact form messages to
 `EMAIL_NOTIFICATION_TO` (defaults to `hamptonsfieldhouse@gmail.com`). Configure
