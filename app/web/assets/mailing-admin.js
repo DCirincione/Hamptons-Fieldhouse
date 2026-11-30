@@ -3,14 +3,23 @@
   const form = $('mailing-form'), draft = $('mailing-draft'), send = $('mailing-send');
   const status = $('mailing-status'), contactsStatus = $('mailing-contacts-status');
   const search = $('mailing-search'), list = $('mailing-recipients');
+  const fileInput = $('mailing-file-input'), attachmentList = $('mailing-attachment-list');
+  const attachmentStatus = $('mailing-attachment-status');
+  const files = [];
+  const maxAttachmentBytes = 3 * 1024 * 1024;
+  const allowedExtensions = new Set(fileInput.accept.split(','));
   const storageKey = 'fieldhouse.mailing.activeCampaign';
   const selected = new Set();
   let contacts = [], sendingEnabled = false, busy = false, loading = false, campaign = null, draftId = null;
   let activeId = sessionStorage.getItem(storageKey);
 
   async function request(path, method = 'GET', body) {
+    const payload = body ? JSON.stringify(body) : undefined;
+    if (payload && new TextEncoder().encode(payload).length > 4_400_000) {
+      throw new Error('This email is too large to upload. Remove an attachment or select fewer recipients.');
+    }
     const response = await window.fieldhouseAuth.fetch(`/api/mailing/staff${path}`, {
-      method, body: body ? JSON.stringify(body) : undefined,
+      method, body: payload,
     });
     if (response.status === 401) location.replace('/account?next=admin');
     if (response.status === 403) location.replace('/account');
@@ -25,6 +34,39 @@
 
   const audience = () => form.querySelector('[name="mailing-audience"]:checked').value;
   const eligibleCount = () => contacts.filter(contact => !contact.unsubscribed).length;
+
+  function renderAttachments() {
+    const names = activeId ? campaign?.attachment_names || [] : files.map(file => file.name);
+    attachmentList.replaceChildren(...names.map((name, index) => {
+      const item = document.createElement('li');
+      const filename = document.createElement('span'); filename.textContent = name;
+      item.append(filename);
+      if (!activeId) {
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'staff-utility'; remove.textContent = 'Remove';
+        remove.setAttribute('aria-label', `Remove ${name}`);
+        remove.addEventListener('click', () => {
+          files.splice(index, 1);
+          draftId = null;
+          attachmentStatus.textContent = '';
+          renderAttachments();
+          $('mailing-attach').focus();
+        });
+        item.append(remove);
+      }
+      return item;
+    }));
+    attachmentList.hidden = !names.length;
+  }
+
+  function encodeAttachment(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({filename: file.name, content_base64: reader.result.split(',')[1]});
+      reader.onerror = reader.onabort = () => reject(new Error('An attachment could not be read. Please add it again.'));
+      reader.readAsDataURL(file);
+    });
+  }
 
   function updateSend() {
     const count = audience() === 'all' ? eligibleCount() : selected.size;
@@ -87,6 +129,9 @@
     sessionStorage.removeItem(storageKey);
     form.reset();
     selected.clear();
+    files.length = 0;
+    attachmentStatus.textContent = '';
+    renderAttachments();
   }
 
   async function load() {
@@ -102,6 +147,7 @@
       if (activeId) {
         try {
           campaign = await request(`/campaigns/${activeId}`);
+          renderAttachments();
           status.textContent = `“${campaign.subject}” — ${describeProgress(campaign)}`;
           if (campaign.next_batch === null) finishCampaign();
         } catch (error) {
@@ -128,18 +174,23 @@
     try {
       if (!activeId) {
         draftId ??= crypto.randomUUID();
-        status.textContent = 'Preparing the recipient list…';
+        status.textContent = 'Preparing your email…';
+        const attachments = await Promise.all(files.map(encodeAttachment));
         campaign = await request('/campaigns', 'POST', {
           id: draftId, audience: mode, emails: mode === 'all' ? [] : [...selected],
           subject: $('mailing-subject').value.trim(), message: $('mailing-message').value.trim(),
+          attachments,
         });
-        if (!window.confirm(`Send “${campaign.subject}” to ${campaign.total} ${campaign.total === 1 ? 'recipient' : 'recipients'}?`)) {
+        const fileCount = attachments.length;
+        const withFiles = fileCount ? ` with ${fileCount} ${fileCount === 1 ? 'attachment' : 'attachments'}` : '';
+        if (!window.confirm(`Send “${campaign.subject}” to ${campaign.total} ${campaign.total === 1 ? 'recipient' : 'recipients'}${withFiles}?`)) {
           draftId = null;
           status.textContent = 'Send canceled.';
           return;
         }
         activeId = campaign.id;
         sessionStorage.setItem(storageKey, activeId);
+        renderAttachments();
       }
       campaign ??= await request(`/campaigns/${activeId}`);
       while (campaign.next_batch !== null) {
@@ -154,6 +205,25 @@
       busy = false;
       renderContacts();
     }
+  });
+
+  $('mailing-attach').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const chosen = [...fileInput.files];
+    fileInput.value = '';
+    const combined = [...files, ...chosen];
+    if (combined.length > 5 || combined.reduce((bytes, file) => bytes + file.size, 0) > maxAttachmentBytes) {
+      attachmentStatus.textContent = 'Choose up to 5 files with a combined size of 3 MB or less.';
+      return;
+    }
+    if (chosen.some(file => !file.size || !allowedExtensions.has(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()))) {
+      attachmentStatus.textContent = 'Choose nonempty images, PDFs, or supported Office documents.';
+      return;
+    }
+    files.push(...chosen);
+    draftId = null;
+    attachmentStatus.textContent = '';
+    renderAttachments();
   });
 
   $('mailing-close-send').addEventListener('click', () => {

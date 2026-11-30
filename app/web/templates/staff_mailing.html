@@ -30,6 +30,15 @@
           <label for="mailing-message">Message</label>
           <textarea id="mailing-message" rows="7" maxlength="20000" required></textarea>
         </div>
+        <div class="mailing-attachments">
+          <input id="mailing-file-input" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.docx,.xlsx,.pptx" hidden>
+          <div class="mailing-attachment-toolbar">
+            <button id="mailing-attach" class="staff-utility" type="button" aria-describedby="mailing-attachment-help">Attach files</button>
+            <p id="mailing-attachment-help">Images, PDFs, and Office documents. Up to 5 files and 3 MB total.</p>
+          </div>
+          <p id="mailing-attachment-status" role="status"></p>
+          <ul id="mailing-attachment-list" class="mailing-attachment-list" aria-label="Attachments" hidden></ul>
+        </div>
       </fieldset>
       <div class="mailing-send-bar">
         <div class="mailing-send-actions">

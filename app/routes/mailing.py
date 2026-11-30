@@ -4,11 +4,14 @@ import hmac
 import logging
 import re
 import smtplib
+from base64 import b64decode
+from binascii import Error as Base64Error
 from collections import Counter
 from contextlib import contextmanager
 from email.message import EmailMessage
 from email.utils import formataddr
 from hashlib import sha256
+from pathlib import PurePath
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -28,6 +31,46 @@ from app.routes.bookings import get_booking_db
 router = APIRouter(prefix="/mailing", tags=["mailing"])
 logger = logging.getLogger(__name__)
 batch_size = 10
+max_attachment_bytes = 3 * 1024 * 1024
+attachment_types = {
+    ".pdf": ("application/pdf", (b"%PDF-",)),
+    ".png": ("image/png", (b"\x89PNG\r\n\x1a\n",)),
+    ".jpg": ("image/jpeg", (b"\xff\xd8\xff",)),
+    ".jpeg": ("image/jpeg", (b"\xff\xd8\xff",)),
+    ".gif": ("image/gif", (b"GIF87a", b"GIF89a")),
+    ".webp": ("image/webp", (b"RIFF",)),
+    ".docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", (b"PK\x03\x04",)),
+    ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", (b"PK\x03\x04",)),
+    ".pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", (b"PK\x03\x04",)),
+}
+
+
+class CampaignAttachment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    filename: str = Field(min_length=1, max_length=160)
+    content_base64: str = Field(min_length=4, max_length=(max_attachment_bytes // 3) * 4)
+
+
+def decode_attachments(attachments: list[CampaignAttachment]) -> list[tuple[str, str, bytes]]:
+    decoded = []
+    total = 0
+    for attachment in attachments:
+        filename = attachment.filename.strip()
+        extension = PurePath(filename).suffix.lower()
+        if extension not in attachment_types or re.search(r"[/\\\x00-\x1f\x7f]", filename):
+            raise HTTPException(422, "Choose a supported image, PDF, or Office document.")
+        content_type, prefixes = attachment_types[extension]
+        try:
+            content = b64decode(attachment.content_base64, validate=True)
+        except (Base64Error, ValueError):
+            raise HTTPException(422, "An attachment could not be read. Please add it again.") from None
+        if not content.startswith(prefixes) or (extension == ".webp" and content[8:12] != b"WEBP"):
+            raise HTTPException(422, "An attachment does not match its file type. Please choose a valid file.")
+        total += len(content)
+        if total > max_attachment_bytes:
+            raise HTTPException(413, "Attachments can be up to 3 MB total per email.")
+        decoded.append((filename, content_type, content))
+    return decoded
 
 
 class CampaignDraft(BaseModel):
@@ -37,6 +80,7 @@ class CampaignDraft(BaseModel):
     emails: list[EmailStr] = Field(default_factory=list, max_length=10000)
     subject: str = Field(min_length=1, max_length=160)
     message: str = Field(min_length=1, max_length=20000)
+    attachments: list[CampaignAttachment] = Field(default_factory=list, max_length=5)
 
     @field_validator("subject")
     @classmethod
@@ -51,6 +95,8 @@ def mailing_storage():
     try:
         yield
     except (APIError, httpx.HTTPError) as exc:
+        if isinstance(exc, APIError) and exc.code in ("PGRST204", "42703") and "attachments" in exc.message:
+            raise HTTPException(503, "Apply the mailing attachments migration in Supabase before attaching files.") from None
         logger.warning("Mailing storage unavailable (%s)", getattr(exc, "code", type(exc).__name__))
         raise HTTPException(503, "Mailing list storage is unavailable. Please try again.") from None
 
@@ -101,8 +147,14 @@ def campaign_progress(db: Client, campaign: dict) -> dict:
     pending = next((index for index in range(count) if index not in states), None)
     totals = Counter(states.values())
     return {"id": campaign["id"], "subject": campaign["subject"], "total": count,
+            "attachment_names": [entry["filename"] for entry in campaign.get("attachments", [])],
             "accepted": totals["accepted"], "skipped": totals["skipped"], "rejected": totals["rejected"],
-            "unconfirmed": totals["sending"], "next_batch": pending // batch_size if pending is not None else None}
+            "unconfirmed": totals["sending"],
+            "next_batch": pending // campaign_batch_size(campaign) if pending is not None else None}
+
+
+def campaign_batch_size(campaign: dict) -> int:
+    return 3 if campaign.get("attachments") else batch_size
 
 
 @router.get("/staff/contacts", dependencies=[Depends(require_staff)])
@@ -120,6 +172,8 @@ def create_campaign(draft: CampaignDraft, db: Client = Depends(get_booking_db),
     selected = {str(email).lower() for email in draft.emails}
     if (draft.audience == "selected") != bool(selected):
         raise HTTPException(422, "Select recipients or choose everybody on the list.")
+    decode_attachments(draft.attachments)
+    attachments = [entry.model_dump() for entry in draft.attachments]
     with mailing_storage():
         campaign = saved_campaign(db, draft.id)
         if campaign is None:
@@ -132,12 +186,13 @@ def create_campaign(draft: CampaignDraft, db: Client = Depends(get_booking_db),
             db.table("mailing_campaigns").upsert({
                 "id": str(draft.id), "audience": draft.audience, "subject": draft.subject,
                 "message": draft.message, "recipients": recipients,
-            }, on_conflict="id", ignore_duplicates=True).execute()
+                **({"attachments": attachments} if attachments else {}),
+            }, on_conflict="id", ignore_duplicates=True, returning="minimal").execute()
             campaign = saved_campaign(db, draft.id)
             if not campaign:
                 raise HTTPException(503, "Could not confirm the saved email. Please retry.")
         if (campaign["audience"] != draft.audience or campaign["subject"] != draft.subject
-                or campaign["message"] != draft.message
+                or campaign["message"] != draft.message or campaign.get("attachments", []) != attachments
                 or (selected and set(campaign["recipients"]) != selected)):
             raise HTTPException(409, "This send already has saved content. Resume it as originally composed.")
         return campaign_progress(db, campaign)
@@ -161,7 +216,8 @@ def unsubscribe_signature(digest: str, settings: Settings) -> str:
     return hmac.digest(settings.mailing_signing_key.get_secret_value().encode(), digest.encode(), "sha256").hex()
 
 
-def broadcast_message(email: str, campaign: dict, settings: Settings) -> EmailMessage:
+def broadcast_message(email: str, campaign: dict, settings: Settings,
+                      attachments: list[tuple[str, str, bytes]] | None = None) -> EmailMessage:
     digest = recipient_hash(email)
     token = f"{digest}.{unsubscribe_signature(digest, settings)}"
     url = f"{settings.site_url.rstrip('/')}/api/mailing/unsubscribe/{token}"
@@ -176,6 +232,9 @@ def broadcast_message(email: str, campaign: dict, settings: Settings) -> EmailMe
         "\nHamptons Fieldhouse\n605 Old Country Road, Riverhead, NY 11901"
         f"\n\nUnsubscribe from these emails: {url}"
     )
+    for filename, content_type, content in attachments or []:
+        maintype, subtype = content_type.split("/", 1)
+        message.add_attachment(content, maintype=maintype, subtype=subtype, filename=filename)
     return message
 
 
@@ -186,9 +245,10 @@ def claim_recipient(db: Client, campaign_id: str, index: int, status: str) -> bo
     return bool(rows)
 
 
-def send_recipient(db: Client, campaign: dict, index: int, server: smtplib.SMTP, settings: Settings):
+def send_recipient(db: Client, campaign: dict, index: int, server: smtplib.SMTP, settings: Settings,
+                   attachments: list[tuple[str, str, bytes]] | None = None):
     email = campaign["recipients"][index]
-    message = broadcast_message(email, campaign, settings)
+    message = broadcast_message(email, campaign, settings, attachments)
     if not claim_recipient(db, campaign["id"], index, "sending"):
         return
 
@@ -219,11 +279,12 @@ def send_batch(campaign_id: UUID, batch_number: int, db: Client = Depends(get_bo
         campaign = saved_campaign(db, campaign_id)
         if not campaign:
             raise HTTPException(404, "Email send not found.")
-        if not 0 <= batch_number < (len(campaign["recipients"]) + batch_size - 1) // batch_size:
+        size = campaign_batch_size(campaign)
+        if not 0 <= batch_number < (len(campaign["recipients"]) + size - 1) // size:
             raise HTTPException(404, "Email batch not found.")
         states = delivery_states(db, campaign["id"])
-        start = batch_number * batch_size
-        end = min(start + batch_size, len(campaign["recipients"]))
+        start = batch_number * size
+        end = min(start + size, len(campaign["recipients"]))
         pending = {index: recipient_hash(campaign["recipients"][index])
                    for index in range(start, end) if index not in states}
         if not pending:
@@ -239,10 +300,11 @@ def send_batch(campaign_id: UUID, batch_number: int, db: Client = Depends(get_bo
             else:
                 active.append(index)
         if active:
+            attachments = decode_attachments([CampaignAttachment(**entry) for entry in campaign.get("attachments", [])])
             try:
                 with smtp_connection(settings) as server:
                     for index in active:
-                        send_recipient(db, campaign, index, server, settings)
+                        send_recipient(db, campaign, index, server, settings, attachments)
             except OSError:
                 raise HTTPException(503, "SMTP was interrupted. Resume to continue with the remaining recipients. Review any unconfirmed deliveries separately.") from None
         return campaign_progress(db, campaign)

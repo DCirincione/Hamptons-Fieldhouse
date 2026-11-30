@@ -115,6 +115,11 @@ If interrupted, use **Resume send** in the same browser tab. The progress count
 shows how many messages SMTP accepted, rejected, or left unconfirmed. A resumed
 send continues with unattempted recipients and leaves unconfirmed attempts for review.
 
+For email attachments, apply `scripts/sql/mailing_attachments.sql` after the
+mailing list schema is installed. Owners can add up to five files totaling
+3 MB per email. The composer accepts common images, PDFs, and modern Word,
+Excel, and PowerPoint files. Saved campaigns retain their attachments when resumed.
+
 ### Shared content cards
 
 Wrap major content groups on all new pages with `class="card"` (or `panel`).

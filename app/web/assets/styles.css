@@ -698,6 +698,14 @@ body.booking-modal-open { overflow: hidden; }
   border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--white); font: inherit;
 }
 .mailing-field textarea { resize: vertical; }
+.mailing-attachment-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.mailing-attachment-toolbar .staff-utility { border: 1px solid var(--line); color: var(--navy); font-weight: 650; }
+.mailing-attachments p { margin: 0; color: var(--muted); font-size: .875rem; }
+#mailing-attachment-status:not(:empty) { margin-top: 6px; color: #9a2433; }
+.mailing-attachment-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.mailing-attachment-list li { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.mailing-attachment-list li + li { margin-top: 5px; }
+.mailing-attachment-list span { overflow-wrap: anywhere; }
 .mailing-recipients { align-self: start; max-height: 24rem; border: 1px solid var(--line); border-radius: 10px; overflow-y: auto; }
 .mailing-recipients:empty { display: none; }
 .booking-staff .mailing-recipient, .booking-staff .mailing-audience label {
