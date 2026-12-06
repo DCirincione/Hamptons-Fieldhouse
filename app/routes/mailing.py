@@ -102,6 +102,8 @@ def mailing_storage():
 
 
 def sending_configured(settings: Settings) -> bool:
+    if "\r" in settings.site_url or "\n" in settings.site_url:
+        return False
     origin = urlsplit(settings.site_url)
     return bool(settings.smtp_host and settings.smtp_username and settings.smtp_password.get_secret_value()
                 and settings.mailing_signing_key.get_secret_value() and origin.scheme == "https" and origin.netloc)

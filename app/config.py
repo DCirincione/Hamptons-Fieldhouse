@@ -1,8 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, StringConstraints
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     turnstile_site_key: str = ""
     turnstile_secret_key: SecretStr = SecretStr("")
     mailing_signing_key: SecretStr = SecretStr("")
-    site_url: str = "http://localhost:8000"
+    site_url: Annotated[str, StringConstraints(strip_whitespace=True)] = "http://localhost:8000"
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
 
 

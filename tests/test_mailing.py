@@ -2,6 +2,7 @@ import smtplib
 import unittest
 from base64 import b64encode
 from datetime import datetime, timezone
+from os import environ
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ from app.main import app
 from app.routes.bookings import get_booking_db
 from app.routes.mailing import (
     CampaignAttachment, CampaignDraft, broadcast_message, create_campaign,
-    decode_attachments, recipient_hash, send_batch, send_recipient, unsubscribe_recipient,
+    decode_attachments, recipient_hash, send_batch, send_recipient, sending_configured, unsubscribe_recipient,
 )
 
 
@@ -132,6 +133,17 @@ class MailingTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 503)
         self.db.table.return_value.delete.assert_called_once()
         self.db.table.return_value.update.assert_not_called()
+
+    def test_unsubscribe_header_trims_whitespace_from_site_url_environment_variable(self):
+        with patch.dict(environ, {'SITE_URL': 'https://example.com/\r\n'}):
+            settings = Settings(_env_file=None, smtp_username='updates@example.com', mailing_signing_key='test-signing-key')
+        message = broadcast_message('a@example.com', self.campaign, settings)
+        digest = recipient_hash('a@example.com')
+        self.assertTrue(message['List-Unsubscribe'].startswith(f'<https://example.com/api/mailing/unsubscribe/{digest}.'))
+
+    def test_sending_disabled_when_site_url_contains_an_embedded_line_break(self):
+        settings = self.settings.model_copy(update={'site_url': 'https://exam\nple.com'})
+        self.assertFalse(sending_configured(settings))
 
     def test_unsubscribe_is_signed_and_human_get_does_not_change_preferences(self):
         message = broadcast_message('a@example.com', self.campaign, self.settings)
