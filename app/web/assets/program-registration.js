@@ -15,7 +15,14 @@
   const answerFields = document.getElementById('clinic-registration-answers');
   const status = document.getElementById('camp-registration-status');
   const submit = form.querySelector('[type="submit"]');
+  const consent = form.querySelector('.camp-registration-consent');
+  const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+  let priceOptions = [];
   let requestId = '';
+
+  function displayPrice(cents) {
+    return cents === 0 ? 'Free' : money.format(cents / 100);
+  }
 
   function text(tag, className, value) {
     const node = document.createElement(tag);
@@ -58,7 +65,7 @@
       details.price_options.forEach(option => {
         const row = document.createElement('div');
         row.append(text('span', '', option.label));
-        row.append(text('strong', '', new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(option.price_cents / 100)));
+        row.append(text('strong', '', displayPrice(option.price_cents)));
         prices.append(row);
       });
       detailsColumn.append(prices);
@@ -95,14 +102,36 @@
     });
   }
 
+  function updatePaymentCopy() {
+    const isFree = priceOptions[priceSelect.selectedIndex]?.price_cents === 0;
+    submit.textContent = isFree ? 'Confirm free registration' : 'Continue to secure checkout';
+    consent.textContent = isFree ? 'No payment is required.' : 'You’ll continue to Square’s secure checkout to pay the selected registration price.';
+  }
+  priceSelect.addEventListener('change', updatePaymentCopy);
+
+  function showConfirmation(message) {
+    let notice = document.getElementById('camp-registration-confirmation');
+    if (!notice) {
+      notice = text('p', 'camp-registration-success', '');
+      notice.id = 'camp-registration-confirmation';
+      notice.setAttribute('role', 'status');
+      notice.tabIndex = -1;
+      document.querySelector('#camps-clinics .rental-section-heading')?.after(notice);
+    }
+    notice.textContent = message;
+    return notice;
+  }
+
   document.querySelectorAll('[data-camp-register]').forEach(button => button.addEventListener('click', () => {
     const program = bySlug.get(button.dataset.campRegister);
     if (!program) return;
     document.getElementById('camp-registration-title').textContent = `Register for ${program.name}`;
     document.getElementById('camp-registration-slug').value = program.slug;
     fill(sessionSelect, program.program_data.sessions || [], value => value, value => value);
-    fill(priceSelect, program.program_data.price_options || [], value => value.label,
-      value => `${value.label} · ${new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(value.price_cents / 100)}`);
+    priceOptions = program.program_data.price_options || [];
+    fill(priceSelect, priceOptions, option => option.label,
+      option => `${option.label} · ${displayPrice(option.price_cents)}`);
+    updatePaymentCopy();
     const isClinic = program.category === 'clinic';
     birthDate.parentElement.hidden = !isClinic;
     birthDate.disabled = !isClinic;
@@ -133,6 +162,7 @@
       service_slug: document.getElementById('camp-registration-slug').value,
       session_label: sessionSelect.value,
       price_label: priceSelect.value,
+      expected_amount_cents: priceOptions[priceSelect.selectedIndex].price_cents,
       guardian_name: document.getElementById('camp-guardian-name').value.trim(),
       guardian_email: document.getElementById('camp-guardian-email').value.trim(),
       guardian_phone: document.getElementById('camp-guardian-phone').value.trim(),
@@ -146,9 +176,21 @@
         [...answerFields.querySelectorAll('input')].map(input => [input.name, input.value.trim()])
       );
     }
-    submit.disabled = true; status.textContent = 'Saving registration and opening secure checkout…';
+    const isFree = registration.expected_amount_cents === 0;
+    submit.disabled = true;
+    status.textContent = isFree ? 'Confirming registration…' : 'Saving registration and opening secure checkout…';
     try {
-      await window.fieldhouseSquare.registerCamp(registration);
+      const result = await window.fieldhouseSquare.registerCamp(registration);
+      if (isFree) {
+        if (result?.status !== 'confirmed') throw new Error('Could not confirm registration. Please try again.');
+        const program = bySlug.get(registration.service_slug);
+        const notice = showConfirmation(`Registration confirmed for ${program.name} on ${registration.session_label}.`);
+        if (requestId === registration.request_id) {
+          form.reset();
+          dialog.close();
+          notice.focus();
+        }
+      }
     } catch (error) {
       status.textContent = error.message || 'Could not start registration. Please try again.';
       submit.disabled = false;
@@ -156,8 +198,6 @@
   });
 
   if (new URLSearchParams(location.search).get('camp_registration') === 'complete') {
-    const notice = document.createElement('p'); notice.className = 'camp-registration-success';
-    notice.setAttribute('role', 'status'); notice.textContent = 'Thank you. Your camp registration and Square checkout were submitted. Payment confirmation may take a moment.';
-    document.querySelector('#camps-clinics .rental-section-heading')?.after(notice);
+    showConfirmation('Thank you. Your camp registration and Square checkout were submitted. Payment confirmation may take a moment.');
   }
 })();

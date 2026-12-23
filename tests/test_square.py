@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from postgrest.exceptions import APIError
 from app.main import app
 from app.config import Settings, get_settings
 from app.auth import get_auth_client
@@ -112,6 +113,51 @@ class SquareTests(unittest.TestCase):
         response = self.client.post(path, json=retry)
         self.assertEqual(response.status_code, 409)
         self.assertIn('already been paid', response.json()['detail'])
+
+    @patch('app.routes.square.require_square')
+    @patch('app.routes.square.square_request')
+    def test_free_program_registration_confirms_without_square(self, square_request, require_square):
+        self.settings.square_booking_payments_enabled = False
+        offerings, registrations = Mock(), Mock()
+        self.db.table.side_effect = {'offerings': offerings, 'camp_registrations': registrations}.__getitem__
+        lookup = registrations.select.return_value.eq.return_value.limit.return_value.execute
+        path = '/api/square/camp-checkout'
+        for category, rpc in [('camp', 'reserve_camp_registration'), ('clinic', 'begin_clinic_registration')]:
+            with self.subTest(category=category):
+                self.db.rpc.reset_mock()
+                program = {'id': str(uuid4()), 'name': 'Free program', 'category': category, 'published': True,
+                           'program_data': {'sessions': ['July 13'], 'price_options': [{'label': 'General', 'price_cents': 0}]}}
+                offerings.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [program]
+                body = dict(request_id=str(uuid4()), service_slug='free-program', session_label='July 13',
+                            price_label='General', expected_amount_cents=0, guardian_name='Test Guardian',
+                            guardian_email='guardian@example.com', guardian_phone='631-555-0123',
+                            participant_name='Test Player', participant_grade='Grade 4', waiver_confirmed=True)
+                birth_date = '2016-08-14' if category == 'clinic' else None
+                saved = body | {'offering_id': program['id'], 'amount_cents': 0, 'status': 'confirmed',
+                                'participant_birth_date': birth_date, 'registration_answers': []}
+                lookup.side_effect = [SimpleNamespace(data=[]), SimpleNamespace(data=[saved]), SimpleNamespace(data=[saved])]
+                self.db.rpc.return_value.execute.return_value.data = body['request_id']
+                body['participant_birth_date'] = birth_date
+                self.assertEqual(self.client.post(path, json=body | {'waiver_confirmed': False}).status_code, 422)
+                for _ in range(2):
+                    result = self.client.post(path, json=body)
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json(), {'status': 'confirmed'})
+                self.db.rpc.assert_called_once()
+                self.assertEqual(self.db.rpc.call_args.args[0], rpc)
+                self.assertEqual(self.db.rpc.call_args.args[1]['p_amount_cents'], 0)
+                lookup.side_effect = None
+                lookup.return_value.data = []
+                reserve = self.db.rpc.return_value.execute
+                reserve.side_effect = APIError({'code': 'P0001', 'message': 'Camp session is full.'})
+                full = self.client.post(path, json=body | {'request_id': str(uuid4())})
+                self.assertEqual(full.status_code, 409)
+                self.assertIn('session is full', full.json()['detail'])
+                reserve.side_effect = None
+                program['program_data']['price_options'][0]['price_cents'] = 1500
+                self.assertEqual(self.client.post(path, json=body).status_code, 409)
+        square_request.assert_not_called()
+        require_square.assert_not_called()
 
     def test_success_and_retries_use_durable_key_amount_and_source(self):
         self.db.rpc.return_value.execute.return_value.data={'status':'completed'}

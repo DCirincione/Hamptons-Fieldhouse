@@ -103,6 +103,7 @@ class CampRegistration(BaseModel):
     service_slug: str = Field(min_length=1, max_length=80, pattern=r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
     session_label: str = Field(min_length=1, max_length=240)
     price_label: str = Field(min_length=1, max_length=80)
+    expected_amount_cents: int | None = Field(default=None, ge=0, le=10_000_000, strict=True)
     guardian_name: str = Field(min_length=2, max_length=160)
     guardian_email: EmailStr = Field(max_length=254)
     guardian_phone: str = Field(min_length=7, max_length=30)
@@ -270,7 +271,6 @@ def hosted_checkout(data: HostedCheckout, user=Depends(verified_customer),
 
 @router.post('/camp-checkout')
 def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: Settings=Depends(get_settings)):
-    require_square(settings)
     if not data.waiver_confirmed:
         raise HTTPException(422, 'A parent or guardian must confirm the participant waiver before registering.')
     try:
@@ -284,9 +284,13 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
             raise HTTPException(409, 'That session is no longer available. Refresh the page and try again.')
         selected = next((option for option in (program.get('price_options') or [])
                          if option.get('label') == data.price_label), None)
-        if not selected or int(selected.get('price_cents') or 0) <= 0:
+        amount_cents = selected.get('price_cents') if selected else None
+        if type(amount_cents) is not int or amount_cents < 0:
             raise HTTPException(409, 'That registration option is no longer available. Refresh the page and try again.')
-        amount_cents = int(selected['price_cents'])
+        if data.expected_amount_cents is not None and data.expected_amount_cents != amount_cents:
+            raise HTTPException(409, 'That registration price has changed. Refresh the page and try again.')
+        if amount_cents > 0:
+            require_square(settings)
         birth_date = data.participant_birth_date.isoformat() if data.participant_birth_date else None
         answers = {str(field_id): value for field_id, value in data.registration_answers.items()}
         requested_id = str(data.request_id)
@@ -324,8 +328,12 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
                 detail = getattr(exc, 'message', '') or str(exc)
                 if exc.code == 'P0001' and 'session is full' in detail.casefold():
                     raise HTTPException(409, 'That camp or clinic session is full. Choose another session or contact the Fieldhouse.') from None
+                if exc.code == 'P0002':
+                    raise HTTPException(409, 'That session or registration option is no longer available. Refresh the page and try again.') from None
                 if exc.code in ('PGRST202', 'PGRST205', 'PGRST204', '42P01', '42703'):
                     raise HTTPException(503, 'Clinic registration needs a database update. Run scripts/sql/camp_registration_capacity.sql in Supabase.') from None
+                if exc.code == '23514' and amount_cents == 0:
+                    raise HTTPException(503, 'Free registration is temporarily unavailable. Please contact the Fieldhouse.') from None
                 raise
             rows = db.table('camp_registrations').select('*').eq('request_id', checkout_id).limit(1).execute().data
             if not rows:
@@ -352,6 +360,10 @@ def camp_checkout(data: CampRegistration, db=Depends(get_booking_db), settings: 
             raise HTTPException(409, 'This registration request has already been used. Refresh the form and try again.')
         if registration.get('removed_at'):
             raise HTTPException(409, 'This clinic registration was removed. Start a new registration if you still want to attend.')
+        if amount_cents == 0:
+            if registration['status'] != 'confirmed':
+                raise HTTPException(503, 'Could not confirm this registration. Please contact the Fieldhouse.')
+            return {'status': 'confirmed'}
         if registration['status'] == 'paid':
             raise HTTPException(409, 'This registration has already been paid.')
         if registration['status'] == 'payment_failed':

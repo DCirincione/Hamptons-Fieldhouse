@@ -74,7 +74,7 @@ class Reservation(BaseModel):
 class ProgramPriceOption(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     label: str = Field(min_length=1, max_length=80)
-    price_cents: int = Field(gt=0, le=10_000_000, strict=True)
+    price_cents: int = Field(ge=0, le=10_000_000, strict=True)
 
 
 class ClinicRegistrationField(BaseModel):

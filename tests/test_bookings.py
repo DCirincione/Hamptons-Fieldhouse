@@ -145,6 +145,23 @@ class BookingAPITests(unittest.TestCase):
         duplicate = body | {'program_data': {'registration_fields': [field, field | {'id': str(uuid4()), 'label': 'jersey SIZE'}]}}
         self.assertEqual(self.client.put(f'{path}/test-clinic', json=duplicate).status_code, 422)
 
+    def test_admin_creates_and_updates_free_programs(self):
+        table = self.db.table.return_value
+        table.insert.return_value.select.return_value.execute.return_value.data = [{'id': 'program-id', 'slug': 'test-program'}]
+        lookup = table.select.return_value.eq.return_value.limit.return_value.execute
+        options = [{'label': 'General admission', 'price_cents': 0}]
+        body = dict(name='Test Program', description='', details=[], price_cents=None,
+                    duration_minutes=60, published=True, sort_order=10,
+                    program_data={'sessions': ['July 13'], 'price_options': options})
+        path = '/api/bookings/staff/offerings'
+        for category in ('camp', 'clinic'):
+            with self.subTest(category=category):
+                lookup.return_value.data = [{'id': 'program-id', 'category': category}]
+                self.assertEqual(self.client.post(path, json=body | {'slug': 'test-program', 'category': category}).status_code, 201)
+                self.assertEqual(table.insert.call_args.args[0]['program_data']['price_options'], options)
+                self.assertEqual(self.client.put(f'{path}/test-program', json=body).status_code, 200)
+                self.assertEqual(table.update.call_args.args[0]['program_data']['price_options'], options)
+
     def test_clinic_roster_downloads_a_date_or_all_dates(self):
         offerings = Mock()
         rows = Mock()

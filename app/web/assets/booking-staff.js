@@ -66,7 +66,7 @@
   const campRegistrationDate = value => value
     ? new Date(value).toLocaleString('en-US', {timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short'})
     : 'Registration date unavailable';
-  const campPaymentLabels = {paid: 'Paid', awaiting_payment: 'Awaiting payment', payment_failed: 'Payment failed'};
+  const campPaymentLabels = {confirmed: 'Confirmed · Free', paid: 'Paid', awaiting_payment: 'Awaiting payment', payment_failed: 'Payment failed'};
   function clinicRosterButton(program, status, session) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -105,7 +105,8 @@
     remove.addEventListener('click', async () => {
       const participant = registration.participant_name;
       const session = registration.session_label;
-      if (!window.confirm(`Remove ${participant} from ${program.name} on ${session}? Handle any refund separately in Square.`)) return;
+      const refund = registration.amount_cents > 0 ? ' Handle any refund separately in Square.' : '';
+      if (!window.confirm(`Remove ${participant} from ${program.name} on ${session}?${refund}`)) return;
       remove.disabled = true;
       status.textContent = '';
       try {
@@ -147,7 +148,8 @@
     }
     sessions.forEach(session => {
       const sessionRows = programRegistrations.filter(registration => registration.session_label === session);
-      const reserved = sessionRows.filter(registration => ['awaiting_payment', 'paid'].includes(registration.status));
+      const reserved = sessionRows.filter(registration => ['awaiting_payment', 'paid', 'confirmed'].includes(registration.status));
+      const freeCount = sessionRows.filter(registration => registration.status === 'confirmed').length;
       const paidCount = sessionRows.filter(registration => registration.status === 'paid').length;
       const awaitingCount = sessionRows.filter(registration => registration.status === 'awaiting_payment').length;
       const failedCount = sessionRows.filter(registration => registration.status === 'payment_failed').length;
@@ -162,7 +164,7 @@
       if (isClinic) sessionHeading.append(clinicRosterButton(program, exportStatus, session));
       sessionCard.append(sessionHeading);
       const breakdown = document.createElement('p'); breakdown.className = 'camp-enrollment-payment-summary';
-      breakdown.textContent = `${paidCount} paid · ${awaitingCount} awaiting payment${failedCount ? ` · ${failedCount} payment failed` : ''}`;
+      breakdown.textContent = `${paidCount} paid · ${awaitingCount} awaiting payment${freeCount ? ` · ${freeCount} confirmed free` : ''}${failedCount ? ` · ${failedCount} payment failed` : ''}`;
       sessionCard.append(breakdown);
       if (!sessionRows.length) {
         const empty = document.createElement('p'); empty.className = 'camp-enrollment-empty'; empty.textContent = 'No registrations for this session yet.';

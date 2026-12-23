@@ -91,6 +91,7 @@
     }
   }
   async function registerCamp(registration) {
+    if (registration.expected_amount_cents === 0) return call('camp-checkout', registration);
     if (active) return;
     active = true; statusMessage(''); checkoutLoading(true);
     try {

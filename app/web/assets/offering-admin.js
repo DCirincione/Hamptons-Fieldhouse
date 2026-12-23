@@ -185,7 +185,7 @@
     function addHelp(control, text) { const help = document.createElement('small'); help.textContent = text; control.parentElement.append(help); }
     const sessionsLabel = label('Session dates (one per line)', sessions); addHelp(sessions, 'Add future dates before publishing. Example: July 13–17, 2027.');
     const activitiesLabel = label('Activities (one per line)', activities);
-    const pricesLabel = label('Registration options and price', prices); addHelp(prices, 'One per line, using “Half day | 250” or “Full day | 375”.');
+    const pricesLabel = label('Registration options and price', prices); addHelp(prices, 'One option per line. Enter “General admission | 0” for free registration or “Half day | 250” to charge $250.');
     const notesLabel = label('Important notes (one per line)', notes);
     grid.append(flyerField, label('Age or grade range', age), sessionsLabel, activitiesLabel, pricesLabel, notesLabel);
     const clinicFields = clinicFieldsEditor(data.registration_fields || [], category);

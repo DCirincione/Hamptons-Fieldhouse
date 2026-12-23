@@ -24,7 +24,7 @@ def clinic_roster_pdf(clinic_name: str, sessions: Iterable[str], registrations: 
     styles["Heading3"].textColor = navy
     story = [Paragraph("Clinic Roster", styles["Normal"]), Paragraph(escape(clinic_name), styles["Heading1"])]
 
-    payment_labels = {"paid": "Paid", "awaiting_payment": "Awaiting payment"}
+    payment_labels = {"confirmed": "Free", "paid": "Paid", "awaiting_payment": "Awaiting payment"}
     by_session: dict[str, list[dict]] = {session: [] for session in sessions}
     for registration in registrations:
         if registration["status"] in payment_labels:

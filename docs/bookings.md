@@ -252,8 +252,13 @@ to add the program details and registration tables.
 
 The public page presents these details as program cards. Registration collects
 parent or guardian and participant details, requires confirmation that the
-waiver was completed, and sends the selected price through Square hosted
-checkout. New clinic registrations require the participant's date of birth.
+waiver was completed, and sends paid registrations through Square hosted
+checkout. To offer a free camp or clinic, add a registration option such as
+`General admission | 0` in Services & Pricing. Free registrations are
+confirmed immediately and count toward the session limit. Apply
+`scripts/sql/free_program_registration.sql` after the existing capacity migration
+and before deploying free registration. New clinic registrations require the
+participant's date of birth.
 In Services & Pricing, open a clinic's program settings and use **Add registration
 field** to collect an additional required text answer, such as jersey size. Staff
 can review the saved answers and download a PDF from the clinic roster for one
@@ -266,8 +271,9 @@ To remove a clinic signup, open the participant in Staff Bookings and choose
 the roster and PDF exports. The registration record stays available to the
 payment system. Process any refund separately in Square.
 
-Clinic checkout reuses an active signup for the same participant, guardian
-email, and session. A matching paid signup blocks starting another checkout.
+Clinic registration reuses an active signup for the same participant, guardian
+email, and session. A matching free signup returns its confirmation again.
+A matching paid signup blocks starting another checkout.
 
 Continue using https://www.hamptonsfieldhouse.com/waiver. The site links to that
 page; it does not verify completion or attach signed waivers to registrations.
